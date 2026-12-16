@@ -22,9 +22,15 @@ import {
   DEFAULT_SHOW_USAGE,
   HIDDEN_MODELS_FIELD,
   HIDE_ALL_MODELS_FIELD,
+  MAX_TOKENS_FIELD,
+  MAX_TOKENS_MIN,
   MODEL_ORDER_FIELD,
   SHOWN_MODELS_FIELD,
   SHOW_USAGE_FIELD,
+  TEMPERATURE_FIELD,
+  TEMPERATURE_MAX,
+  TEMPERATURE_MIN,
+  TEMPERATURE_STEP,
   defaultHiddenModels,
   defaultModelOrder,
   defaultShownModels,
@@ -50,4 +56,8 @@ export const SettingsFields: {
   [HIDDEN_MODELS_FIELD]: z.array(z.string()).default(defaultHiddenModels()),
   [HIDE_ALL_MODELS_FIELD]: z.boolean().default(DEFAULT_HIDE_ALL_MODELS),
   [SHOWN_MODELS_FIELD]: z.array(z.string()).default(defaultShownModels()),
+  // No defaults: an absent sampling field follows the caller and the
+  // catalog, the same "unset means follow" contract as `customLimit`.
+  [TEMPERATURE_FIELD]: z.number().min(TEMPERATURE_MIN).max(TEMPERATURE_MAX).step(TEMPERATURE_STEP),
+  [MAX_TOKENS_FIELD]: z.number().step(1).min(MAX_TOKENS_MIN),
 }
