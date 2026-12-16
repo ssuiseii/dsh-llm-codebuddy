@@ -33,6 +33,12 @@ export const HIDE_ALL_MODELS_FIELD = 'hideAllModels'
 /** Field: model ids shown despite {@link HIDE_ALL_MODELS_FIELD}. */
 export const SHOWN_MODELS_FIELD = 'shownModels'
 
+/** Field: optional sampling temperature overriding the catalog default. */
+export const TEMPERATURE_FIELD = 'temperature'
+
+/** Field: optional per-request output cap overriding the model default. */
+export const MAX_TOKENS_FIELD = 'maxTokens'
+
 /** Default for {@link SHOW_USAGE_FIELD}: the indicator shows unless hidden. */
 export const DEFAULT_SHOW_USAGE = true
 
@@ -94,6 +100,47 @@ export const DANGER_PCT_MIN = 1
 /** Largest accepted {@link DANGER_PCT_FIELD}. */
 export const DANGER_PCT_MAX = 100
 
+/** Smallest accepted {@link TEMPERATURE_FIELD}. */
+export const TEMPERATURE_MIN = 0
+
+/** Largest accepted {@link TEMPERATURE_FIELD}. */
+export const TEMPERATURE_MAX = 2
+
+/** Step {@link TEMPERATURE_FIELD} moves in. */
+export const TEMPERATURE_STEP = 0.1
+
+/** Smallest accepted {@link MAX_TOKENS_FIELD}. */
+export const MAX_TOKENS_MIN = 1
+
+/** The sampling overrides a request may carry, already bounds-checked. */
+export interface SamplingSettings {
+  /** Sampling temperature, when the user set one. */
+  temperature?: number
+  /** Per-request output cap, when the user set one. */
+  maxTokens?: number
+}
+
+/**
+ * Keep only usable sampling overrides: a hand-edited document or a
+ * programmatic config can carry values the schema would refuse, and an
+ * unusable one falls back to the caller's or the catalog's choice rather
+ * than failing the request.
+ */
+export function resolveSamplingSettings(
+  section: { temperature?: number | undefined, maxTokens?: number | undefined },
+): SamplingSettings {
+  const resolved: SamplingSettings = {}
+  const { temperature, maxTokens } = section
+  if (typeof temperature === 'number' && Number.isFinite(temperature)
+    && temperature >= TEMPERATURE_MIN && temperature <= TEMPERATURE_MAX) {
+    resolved.temperature = temperature
+  }
+  if (typeof maxTokens === 'number' && Number.isInteger(maxTokens) && maxTokens >= MAX_TOKENS_MIN) {
+    resolved.maxTokens = maxTokens
+  }
+  return resolved
+}
+
 /**
  * The durable CodeBuddy section. `customLimit` stays optional on purpose: an
  * absent field means "follow the meter's limit", not a zero budget.
@@ -122,6 +169,16 @@ export interface CodeBuddySettings {
   hideAllModels: boolean
   /** Model ids kept visible while {@link hideAllModels} stands. */
   shownModels: string[]
+  /**
+   * Sampling temperature override. Absent follows the caller's choice, then
+   * the catalog's; a caller that named a temperature still wins.
+   */
+  temperature?: number
+  /**
+   * Per-request output cap override, clamped to the model's own cap at
+   * request time. Absent follows the harness-materialized model default.
+   */
+  maxTokens?: number
 }
 
 /** One top-level field of the durable section; the unit of a scope write. */

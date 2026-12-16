@@ -55,6 +55,7 @@ import { parseSse } from './sse.js'
 import type { AttachmentReader } from './serialize.js'
 import { requestImageTarget, serializeRequest } from './serialize.js'
 import { translate } from './translate.js'
+import type { SamplingSettings } from './settings.js'
 import { hasDisclosedCapacity } from './types.js'
 import type { CodeBuddyModel, WireError, WireWording } from './types.js'
 import { uuidv7 } from './uuid.js'
@@ -77,6 +78,11 @@ export interface CodeBuddyConnectionOptions {
 export interface CodeBuddyAdapterOptions {
   session: CodeBuddySession
   options: () => CodeBuddyConnectionOptions
+  /**
+   * The user's sampling overrides, re-read per request so a settings edit
+   * applies without a reload. Absence means no overrides.
+   */
+  sampling?: () => SamplingSettings
   /** Resolves the durable attachment store, when the host provides one. */
   resolveAttachments?: () => AttachmentReader | undefined
   /**
@@ -347,6 +353,35 @@ function catalogTemperature(model: CodeBuddyModel | undefined): number | undefin
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
+/**
+ * Apply the user's sampling overrides to one request.
+ *
+ * Temperature precedence: a caller that named one wins, then the setting,
+ * then the catalog's — the serializer already prefers the caller's value
+ * over the fallback this returns. The output cap has no such explicit
+ * caller signal to preserve (the harness materializes the model default
+ * into every request), so a set cap replaces it, clamped to the model's
+ * own cap so the service never refuses the request for exceeding it.
+ *
+ * @param options - the routed request options.
+ * @param sampling - the bounds-checked settings overrides.
+ * @param modelMaxTokens - the model's disclosed output cap, when it has one.
+ * @returns the options to serialize and the temperature fallback.
+ */
+export function applySamplingSettings<T extends { maxTokens?: number }>(
+  options: T,
+  sampling: SamplingSettings,
+  modelMaxTokens: number | undefined,
+): { options: T, temperature: number | undefined } {
+  if (sampling.maxTokens === undefined) {
+    return { options, temperature: sampling.temperature }
+  }
+  const clamped = modelMaxTokens !== undefined && modelMaxTokens > 0
+    ? Math.min(sampling.maxTokens, modelMaxTokens)
+    : sampling.maxTokens
+  return { options: { ...options, maxTokens: clamped }, temperature: sampling.temperature }
+}
+
 /** Human-readable names for CodeBuddy's effort vocabulary. */
 const EFFORT_NAMES: Readonly<Record<string, string>> = {
   low: 'Low',
@@ -547,12 +582,17 @@ export class CodeBuddyAdapter extends LlmAdapter {
     // Keyed on the route, not the host: a configured `baseURL` still reaches
     // this deployment.
     const routed = options.provider === CODEBUDDY_PROVIDER ? adjustOptions(options) : options
-    const body = await serializeRequest(
+    const sampled = applySamplingSettings(
       routed,
+      this.config.sampling?.() ?? {},
+      entry?.maxOutputTokens,
+    )
+    const body = await serializeRequest(
+      sampled.options,
       supportsImages,
       this.config.resolveAttachments?.(),
       entry?.reasoning?.summary,
-      catalogTemperature(entry),
+      sampled.temperature ?? catalogTemperature(entry),
     )
     // Serialized before the try so the transport label below covers only the
     // transport boundary.

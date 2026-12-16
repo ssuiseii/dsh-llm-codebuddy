@@ -14,13 +14,16 @@ import {
   DEFAULT_SHOW_USAGE,
   HIDDEN_MODELS_FIELD,
   HIDE_ALL_MODELS_FIELD,
+  MAX_TOKENS_FIELD,
   MODEL_ORDER_FIELD,
   SHOWN_MODELS_FIELD,
   SHOW_USAGE_FIELD,
+  TEMPERATURE_FIELD,
   defaultHiddenModels,
   defaultModelOrder,
   defaultShownModels,
   isCreditUnit,
+  resolveSamplingSettings,
 } from '../src/settings.js'
 
 describe('settings vocabulary', () => {
@@ -38,6 +41,8 @@ describe('settings vocabulary', () => {
       HIDDEN_MODELS_FIELD,
       HIDE_ALL_MODELS_FIELD,
       SHOWN_MODELS_FIELD,
+      TEMPERATURE_FIELD,
+      MAX_TOKENS_FIELD,
     ]
     expect(new Set(fields).size).toBe(fields.length)
   })
@@ -56,6 +61,29 @@ describe('settings vocabulary', () => {
   it('allows a zero custom cap, which is a real budget of zero', () => {
     // Distinct from an absent field, which means "follow the meter".
     expect(CUSTOM_LIMIT_MIN).toBe(0)
+  })
+})
+
+describe('sampling settings', () => {
+  it('keeps in-range overrides, including the temperature floor', () => {
+    expect(resolveSamplingSettings({ temperature: 0, maxTokens: 1 })).toEqual({ temperature: 0, maxTokens: 1 })
+    expect(resolveSamplingSettings({ temperature: 1.5, maxTokens: 8192 })).toEqual({ temperature: 1.5, maxTokens: 8192 })
+    expect(resolveSamplingSettings({ temperature: 2 })).toEqual({ temperature: 2 })
+  })
+
+  it('drops out-of-range and non-finite values back to following the default', () => {
+    expect(resolveSamplingSettings({ temperature: -0.1 })).toEqual({})
+    expect(resolveSamplingSettings({ temperature: 2.1 })).toEqual({})
+    expect(resolveSamplingSettings({ temperature: Number.NaN })).toEqual({})
+    expect(resolveSamplingSettings({ temperature: Number.POSITIVE_INFINITY })).toEqual({})
+    expect(resolveSamplingSettings({ maxTokens: 0 })).toEqual({})
+    expect(resolveSamplingSettings({ maxTokens: 1.5 })).toEqual({})
+    expect(resolveSamplingSettings({})).toEqual({})
+  })
+
+  it('judges each override independently', () => {
+    expect(resolveSamplingSettings({ temperature: 3, maxTokens: 100 })).toEqual({ maxTokens: 100 })
+    expect(resolveSamplingSettings({ temperature: 0.7, maxTokens: -5 })).toEqual({ temperature: 0.7 })
   })
 })
 

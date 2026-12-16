@@ -13,9 +13,11 @@ import {
   DEFAULT_SHOW_USAGE,
   HIDDEN_MODELS_FIELD,
   HIDE_ALL_MODELS_FIELD,
+  MAX_TOKENS_FIELD,
   MODEL_ORDER_FIELD,
   SHOWN_MODELS_FIELD,
   SHOW_USAGE_FIELD,
+  TEMPERATURE_FIELD,
 } from '../src/settings.js'
 
 /** Resolve one field the way the Host's config schema does, defaults included. */
@@ -86,6 +88,32 @@ describe('danger threshold', () => {
 
   it('refuses a fractional percentage, since the control steps by one', () => {
     expect(() => resolve(DANGER_PCT_FIELD, 90.5)).toThrow(/multiple of 1/u)
+  })
+})
+
+describe('sampling overrides', () => {
+  it('leaves both absent, so "follow the model default" stays expressible', () => {
+    expect(resolve(TEMPERATURE_FIELD, undefined)).toBeUndefined()
+    expect(resolve(MAX_TOKENS_FIELD, undefined)).toBeUndefined()
+  })
+
+  it('accepts the declared temperature range in its step', () => {
+    for (const value of [0, 0.7, 1.5, 2]) {
+      expect(resolve(TEMPERATURE_FIELD, value)).toBe(value)
+    }
+  })
+
+  it('refuses a temperature outside the range or off the step', () => {
+    expect(() => resolve(TEMPERATURE_FIELD, -0.1)).toThrow(/>= 0/u)
+    expect(() => resolve(TEMPERATURE_FIELD, 2.1)).toThrow(/<= 2/u)
+    expect(() => resolve(TEMPERATURE_FIELD, 0.75)).toThrow(/multiple of 0\.1/u)
+  })
+
+  it('accepts a whole output cap and refuses a fractional or empty one', () => {
+    expect(resolve(MAX_TOKENS_FIELD, 1)).toBe(1)
+    expect(resolve(MAX_TOKENS_FIELD, 393216)).toBe(393216)
+    expect(() => resolve(MAX_TOKENS_FIELD, 0)).toThrow(/>= 1/u)
+    expect(() => resolve(MAX_TOKENS_FIELD, 1.5)).toThrow(/multiple of 1/u)
   })
 })
 

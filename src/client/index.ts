@@ -57,6 +57,10 @@ import {
   CUSTOM_LIMIT_MIN,
   DANGER_PCT_MAX,
   DANGER_PCT_MIN,
+  MAX_TOKENS_MIN,
+  TEMPERATURE_MAX,
+  TEMPERATURE_MIN,
+  TEMPERATURE_STEP,
   isCreditUnit,
 } from '../settings.js'
 import type { CreditUnit } from '../settings.js'
@@ -683,13 +687,17 @@ function UsagePrefRows({ t, prefs }: {
   t: Translate
   prefs: CodeBuddyPrefs
 }): ReactElement {
-  const { showUsage, customLimit, customLimitUnit, dangerPct } = useCodeBuddyPrefs(prefs)
+  const { showUsage, customLimit, customLimitUnit, dangerPct, temperature, maxTokens } = useCodeBuddyPrefs(prefs)
   const [menuOpen, setMenuOpen] = useState<boolean>(false)
   const [unitMenuOpen, setUnitMenuOpen] = useState<boolean>(false)
   // The draft is text in the SELECTED unit; the store's `customLimit` is always
   // credits, so every read converts out and every write converts back.
   const [limitText, setLimitText] = useState<string>(() => formatLimit(customLimit, customLimitUnit))
   const [dangerText, setDangerText] = useState<string>(() => String(dangerPct))
+  // Sampling drafts: empty means "follow the model default", so an unset
+  // override renders as an empty field rather than a number.
+  const [temperatureText, setTemperatureText] = useState<string>(() => temperature === undefined ? '' : String(temperature))
+  const [maxTokensText, setMaxTokensText] = useState<string>(() => maxTokens === undefined ? '' : String(maxTokens))
   // Own subscription: the flag flips on scope snapshots, not value changes.
   const persistent = usePersistentPrefs(prefs)
 
@@ -699,6 +707,8 @@ function UsagePrefRows({ t, prefs }: {
     setLimitText(formatLimit(customLimit, customLimitUnit))
   }, [customLimit, customLimitUnit])
   useEffect(() => { setDangerText(String(dangerPct)) }, [dangerPct])
+  useEffect(() => { setTemperatureText(temperature === undefined ? '' : String(temperature)) }, [temperature])
+  useEffect(() => { setMaxTokensText(maxTokens === undefined ? '' : String(maxTokens)) }, [maxTokens])
 
   const unitLabel = (unit: CreditUnit): string => t(unit === 'credit'
     ? 'unitCredit'
@@ -841,6 +851,64 @@ function UsagePrefRows({ t, prefs }: {
             setDangerText(String(dangerPct))
           } else {
             prefs.setDangerPct(Math.round(parsed))
+          }
+        },
+      }),
+    ),
+    // Sampling temperature: overrides the catalog's default sampling. A
+    // caller that named its own temperature still wins; empty follows both.
+    h('div', { className: 'cb-prefRow' },
+      h('div', { className: 'cb-prefRowText' },
+        h('div', { className: 'cb-prefTitle' }, t('temperature')),
+        h('div', { className: 'cb-prefDesc' }, t('temperatureDesc')),
+      ),
+      h(Input, {
+        type: 'number',
+        inputMode: 'decimal',
+        min: TEMPERATURE_MIN,
+        max: TEMPERATURE_MAX,
+        step: TEMPERATURE_STEP,
+        placeholder: t('samplingDefault'),
+        className: 'cb-prefInput',
+        value: temperatureText,
+        onChange: (e: ChangeEvent<HTMLInputElement>) => { setTemperatureText(e.currentTarget.value) },
+        onBlur: () => {
+          const parsed = Number(temperatureText)
+          if (temperatureText.length === 0 || !Number.isFinite(parsed)
+            || parsed < TEMPERATURE_MIN || parsed > TEMPERATURE_MAX) {
+            // Empty follows the default; an out-of-range value clears
+            // rather than storing one the schema would refuse.
+            prefs.setTemperature(undefined)
+            setTemperatureText('')
+          } else {
+            prefs.setTemperature(parsed)
+          }
+        },
+      }),
+    ),
+    // Output cap: replaces the model default the harness materializes,
+    // clamped to the model's own cap when the request is built.
+    h('div', { className: 'cb-prefRow' },
+      h('div', { className: 'cb-prefRowText' },
+        h('div', { className: 'cb-prefTitle' }, t('maxTokens')),
+        h('div', { className: 'cb-prefDesc' }, t('maxTokensDesc')),
+      ),
+      h(Input, {
+        type: 'number',
+        inputMode: 'numeric',
+        min: MAX_TOKENS_MIN,
+        step: 1,
+        placeholder: t('samplingDefault'),
+        className: 'cb-prefInput',
+        value: maxTokensText,
+        onChange: (e: ChangeEvent<HTMLInputElement>) => { setMaxTokensText(e.currentTarget.value) },
+        onBlur: () => {
+          const parsed = Number(maxTokensText)
+          if (maxTokensText.length === 0 || !Number.isFinite(parsed) || parsed < MAX_TOKENS_MIN) {
+            prefs.setMaxTokens(undefined)
+            setMaxTokensText('')
+          } else {
+            prefs.setMaxTokens(Math.round(parsed))
           }
         },
       }),
@@ -1202,6 +1270,11 @@ const DICTS = {
     'unitUsd': '美元',
     'dangerPct': '余量告警百分比',
     'dangerPctDesc': '已用百分比达到此值时，进度条变为红色提醒。默认 90%。',
+    'temperature': '温度',
+    'temperatureDesc': '覆盖模型目录的默认采样温度（0–2）。留空则跟随模型默认。',
+    'maxTokens': '最大输出 token',
+    'maxTokensDesc': '单次回复的输出上限，超过模型自身上限时按模型上限截断。留空则跟随模型默认。',
+    'samplingDefault': '模型默认',
     'usageUsed': '已用额度',
     'usageResets': '重置时间',
     'modelPrefs': '模型选择',
@@ -1258,6 +1331,11 @@ const DICTS = {
     'unitUsd': 'USD',
     'dangerPct': 'Low-allowance alert',
     'dangerPctDesc': 'The fill turns red once used usage reaches this percentage. Defaults to 90%.',
+    'temperature': 'Temperature',
+    'temperatureDesc': 'Overrides the catalog sampling temperature (0–2). Leave empty to follow the model default.',
+    'maxTokens': 'Max output tokens',
+    'maxTokensDesc': 'Per-reply output cap, clamped to the model cap when higher. Leave empty to follow the model default.',
+    'samplingDefault': 'Model default',
     'usageUsed': 'Usage',
     'usageResets': 'Resets at',
     'modelPrefs': 'Model selection',

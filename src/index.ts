@@ -33,9 +33,12 @@ import {
   HIDE_ALL_MODELS_FIELD,
   CUSTOM_LIMIT_FIELD,
   CUSTOM_LIMIT_UNIT_FIELD,
+  MAX_TOKENS_FIELD,
   MODEL_ORDER_FIELD,
   SHOWN_MODELS_FIELD,
   SHOW_USAGE_FIELD,
+  TEMPERATURE_FIELD,
+  resolveSamplingSettings,
 } from './settings.js'
 import type { CreditUnit } from './settings.js'
 
@@ -97,7 +100,7 @@ export {
   defaultShownModels,
   isCreditUnit,
 } from './settings.js'
-export type { CodeBuddySettings, CodeBuddySettingsField, CreditUnit } from './settings.js'
+export type { CodeBuddySettings, CodeBuddySettingsField, CreditUnit, SamplingSettings } from './settings.js'
 export { SettingsFields } from './settings-schema.js'
 export { usedPercent } from './quota.js'
 
@@ -138,6 +141,8 @@ export const Config = z.object({
   [HIDDEN_MODELS_FIELD]: SettingsFields[HIDDEN_MODELS_FIELD].volatile(),
   [HIDE_ALL_MODELS_FIELD]: SettingsFields[HIDE_ALL_MODELS_FIELD].volatile(),
   [SHOWN_MODELS_FIELD]: SettingsFields[SHOWN_MODELS_FIELD].volatile(),
+  [TEMPERATURE_FIELD]: SettingsFields[TEMPERATURE_FIELD].volatile(),
+  [MAX_TOKENS_FIELD]: SettingsFields[MAX_TOKENS_FIELD].volatile(),
 })
 
 /** Untyped mirror of {@link Config}'s fields; see the field docs there. */
@@ -157,6 +162,8 @@ export interface Config {
   hiddenModels?: string[]
   hideAllModels?: boolean
   shownModels?: string[]
+  temperature?: number
+  maxTokens?: number
 }
 
 /**
@@ -236,6 +243,9 @@ export function apply(ctx: Context, config: Config = {}): void {
   const adapter = new CodeBuddyAdapter({
     session,
     options: () => resolved,
+    // Read per request from the live config: the sampling fields are
+    // volatile, so a settings edit lands here without a reload.
+    sampling: () => resolveSamplingSettings(config),
     resolveAttachments: () => ctx.get('attachments'),
     turnOf: () => turnLookupOf(ctx),
     language: () => messageLocale.tag(),
