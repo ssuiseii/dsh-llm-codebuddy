@@ -421,7 +421,7 @@ export interface WireMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'
   /** Plain text, or content parts when the message carries images. */
   content: string | WireContentPart[]
-  reasoning_content?: string
+  reasoning?: string
   tool_call_id?: string
   tool_calls?: {
     id: string

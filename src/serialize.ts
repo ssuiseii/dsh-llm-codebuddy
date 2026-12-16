@@ -102,9 +102,11 @@ function serializeAssistant(message: RequestMessage & { role: 'assistant' }): Wi
     role: 'assistant',
     // Never null: gateways rejecting null content would break every later turn.
     content: text,
-    // Reasoning replays only on tool-call turns, where thinking-mode passback
-    // requires it; elsewhere it is ignored and would only cost tokens.
-    ...toolCalls.length > 0 && reasoning.length > 0 ? { reasoning_content: reasoning } : {},
+    // Prior reasoning replays as `reasoning`, the field the CodeBuddy chat
+    // upstream reads back on an assistant message; the same text sent as
+    // `reasoning_content` is dropped before it reaches the model, so every
+    // reasoning-bearing turn replays it, not only tool-call turns.
+    ...reasoning.length > 0 ? { reasoning } : {},
     ...toolCalls.length > 0 ? { tool_calls: toolCalls } : {},
   }
 }
