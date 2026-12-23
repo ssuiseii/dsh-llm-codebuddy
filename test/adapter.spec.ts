@@ -15,7 +15,7 @@ const identity: CodeBuddyIdentity = { accessToken: 'tok', domain: 'dom', uid: 'u
 
 const DEFAULT_CONNECTION: CodeBuddyConnectionOptions = {
   defaultContextWindow: 128_000,
-  defaultMaxTokens: 8_192,
+  defaultMaxTokens: 32_000,
   streamIdleTimeoutMs: 300_000,
 }
 
@@ -327,7 +327,7 @@ describe('stream — request construction', () => {
       'X-User-Id': 'uid',
       'content-type': 'application/json',
       'accept': 'text/event-stream',
-      'user-agent': 'CodeBuddyIDE/4.12.0',
+      'user-agent': 'CLI/2.191.5 CodeBuddy/2.191.5',
       'X-Model-ID': 'm',
     })
   })

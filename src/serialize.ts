@@ -26,6 +26,8 @@ import type {
   ImageRequestTarget,
   RequestImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
+import { mergeExtraFields, readExtraFields } from './replay.js'
+import type { ExtraFields } from './replay.js'
 import type { WireContentPart, WireMessage, WireRequest, WireTool } from './types.js'
 
 /** The attachment-store face image serialization reads bytes through. */
@@ -84,8 +86,19 @@ function assertSupportedContent(blocks: readonly ContentBlock[], supportsImages:
   }
 }
 
-/** Serialize one assistant turn: text, replayed reasoning, and tool calls. */
-function serializeAssistant(message: RequestMessage & { role: 'assistant' }): WireMessage {
+/** The wire parts of one assistant turn, before any reasoning-only fold. */
+interface AssistantParts {
+  text: string
+  reasoning: string
+  toolCalls: NonNullable<WireMessage['tool_calls']>
+  extraFields: ExtraFields | undefined
+}
+
+/** Split one assistant turn into text, replayed reasoning, and tool calls. */
+function assistantParts(
+  message: RequestMessage & { role: 'assistant' },
+  model: string | undefined,
+): AssistantParts {
   const text = flattenText(message.content)
   const reasoning = message.content
     .filter(block => block.type === 'reasoning')
@@ -98,16 +111,33 @@ function serializeAssistant(message: RequestMessage & { role: 'assistant' }): Wi
       type: 'function' as const,
       function: { name: block.name, arguments: block.arguments },
     }))
+  // Signed-model metadata recorded with the turn returns with its
+  // reasoning; entries from several blocks merge into the one record the
+  // wire message carries. History without usable metadata replays unsigned.
+  let extraFields: ExtraFields | undefined
+  for (const entry of readExtraFields(message, model) ?? []) {
+    extraFields = mergeExtraFields(extraFields, entry)
+  }
+  return { text, reasoning, toolCalls, extraFields }
+}
+
+/** Assemble one assistant wire message from its parts. */
+function assistantWire(parts: AssistantParts): WireMessage {
   return {
     role: 'assistant',
-    // Never null: gateways rejecting null content would break every later turn.
-    content: text,
+    // A turn carrying only reasoning and tool calls sends null content,
+    // the shape the upstream reads for such turns; an entirely empty turn
+    // keeps the empty string it has always sent.
+    content: parts.text.length > 0
+      ? parts.text
+      : parts.reasoning.length > 0 || parts.toolCalls.length > 0 ? null : '',
     // Prior reasoning replays as `reasoning`, the field the CodeBuddy chat
     // upstream reads back on an assistant message; the same text sent as
     // `reasoning_content` is dropped before it reaches the model, so every
     // reasoning-bearing turn replays it, not only tool-call turns.
-    ...reasoning.length > 0 ? { reasoning } : {},
-    ...toolCalls.length > 0 ? { tool_calls: toolCalls } : {},
+    ...parts.reasoning.length > 0 ? { reasoning: parts.reasoning } : {},
+    ...parts.extraFields === undefined ? {} : { extra_fields: parts.extraFields },
+    ...parts.toolCalls.length > 0 ? { tool_calls: parts.toolCalls } : {},
   }
 }
 
@@ -293,23 +323,57 @@ function isHumanInput(message: RequestMessage | undefined): boolean {
  * @param messages - the projected conversation (no offloaded occurrences).
  * @param supportsImages - whether the selected model declared image input.
  * @param images - request versions for every image reference, keyed by id.
+ * @param model - the request's target model, for replay-metadata checks.
  * @returns the wire messages.
  */
 export function serializeMessages(
   messages: readonly RequestMessage[],
   supportsImages: boolean,
   images: ReadonlyMap<string, RequestImageAttachment> = new Map(),
+  model?: string,
 ): WireMessage[] {
   const ordered = humanInputLast(messages)
   const wire: WireMessage[] = []
+  // A reasoning-only assistant turn folds into the next assistant message
+  // when one follows immediately, the grouping the upstream produces for
+  // a response that reasoned before it spoke. Across a user or tool
+  // boundary it stays its own message: folding there would move the
+  // reasoning after input it preceded.
+  let held: { reasoning: string, extraFields: ExtraFields | undefined } | undefined
+  const flushHeld = (): void => {
+    if (held === undefined) return
+    wire.push(assistantWire({
+      text: '',
+      reasoning: held.reasoning,
+      toolCalls: [],
+      extraFields: held.extraFields,
+    }))
+    held = undefined
+  }
   for (const message of ordered) {
     assertSupportedContent(message.content, supportsImages)
-    if (message.role === 'system') {
-      wire.push({ role: 'system', content: flattenText(message.content) })
+    if (message.role === 'assistant') {
+      const parts = assistantParts(message, model)
+      if (parts.text.length === 0 && parts.toolCalls.length === 0 && parts.reasoning.length > 0) {
+        held = held === undefined
+          ? { reasoning: parts.reasoning, extraFields: parts.extraFields }
+          : {
+              reasoning: held.reasoning + parts.reasoning,
+              extraFields: mergeExtraFields(held.extraFields, parts.extraFields),
+            }
+        continue
+      }
+      if (held !== undefined) {
+        parts.reasoning = held.reasoning + parts.reasoning
+        parts.extraFields = mergeExtraFields(held.extraFields, parts.extraFields)
+        held = undefined
+      }
+      wire.push(assistantWire(parts))
       continue
     }
-    if (message.role === 'assistant') {
-      wire.push(serializeAssistant(message))
+    flushHeld()
+    if (message.role === 'system') {
+      wire.push({ role: 'system', content: flattenText(message.content) })
       continue
     }
     if (message.role === 'tool') {
@@ -340,6 +404,7 @@ export function serializeMessages(
       wire.push({ role: 'user', content: userText })
     }
   }
+  flushHeld()
   return wire
 }
 
@@ -350,19 +415,20 @@ export function serializeMessages(
  * @param options - the assembled harness request.
  * @param supportsImages - whether the selected model declared image input.
  * @param attachments - the durable attachment store, when images may occur.
- * @param reasoningSummary - the model's catalog thinking-summary level.
- * @param temperature - the model's catalog sampling temperature, used only
- *   when the caller expressed no preference.
+ * @param temperature - the sampling temperature fallback, used only when
+ *   the caller expressed no preference.
  * @param limits - per-request image limits; defaults when omitted.
+ * @param thinkingEnabled - whether the model's thinking path is active, as
+ *   distinct from an effort merely being sent; drives the companion fields.
  * @returns the request body.
  */
 export async function serializeRequest(
   options: GenerateOptions,
   supportsImages: boolean,
   attachments?: AttachmentReader,
-  reasoningSummary?: string,
   temperature?: number,
   limits: ImageRequestLimits = DEFAULT_IMAGE_REQUEST_LIMITS,
+  thinkingEnabled = false,
 ): Promise<WireRequest> {
   // The offloaded set is a durable surface fact shared by every route; only
   // the placeholder text is route-owned.
@@ -376,7 +442,7 @@ export async function serializeRequest(
   if (options.system !== undefined) {
     messages.push({ role: 'system', content: options.system })
   }
-  messages.push(...serializeMessages(projected, supportsImages, images))
+  messages.push(...serializeMessages(projected, supportsImages, images, options.model))
 
   const tools: WireTool[] | undefined = options.tools?.map(tool => ({
     type: 'function' as const,
@@ -400,9 +466,13 @@ export async function serializeRequest(
     ...options.maxTokens === undefined ? {} : { max_tokens: options.maxTokens },
     ...options.stop === undefined ? {} : { stop: options.stop },
     ...options.reasoningEffort === undefined ? {} : { reasoning_effort: options.reasoningEffort },
-    // A summary only qualifies the effort it accompanies.
-    ...options.reasoningEffort === undefined || reasoningSummary === undefined
-      ? {}
-      : { reasoning_summary: reasoningSummary },
+    // The automatic thinking summary accompanies either an active thinking
+    // path or a sent effort; high verbosity accompanies only the thinking
+    // path, never an effort on its own. The catalog's summary level is not
+    // consulted: the wire value is always the injected automatic one.
+    ...thinkingEnabled || options.reasoningEffort !== undefined
+      ? { reasoning_summary: 'auto' }
+      : {},
+    ...thinkingEnabled ? { verbosity: 'high' } : {},
   }
 }

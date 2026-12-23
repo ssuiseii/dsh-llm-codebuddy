@@ -119,13 +119,12 @@ describe('serializeMessages — basic roles', () => {
     ], false)).toEqual([{ role: 'user', content: 'x' }])
   })
 
-  it('sends an assistant turn with no text as an empty string, never null', () => {
-    // Gateways rejecting null content would break every later turn.
+  it('sends an assistant turn with no text as null content', () => {
     const wire = serializeMessages([createAssistantMessage({
       content: [{ type: 'tool-call', id: ToolCallId('call'), name: 't', arguments: '{}' }],
       source: { provider: 'codebuddy', model: 'm' },
     })], false)
-    expect(wire[0]).toMatchObject({ role: 'assistant', content: '' })
+    expect(wire[0]).toMatchObject({ role: 'assistant', content: null })
   })
 
   it('replays reasoning as the reasoning field on every reasoning-bearing turn', () => {
@@ -322,7 +321,7 @@ describe('serializeRequest', () => {
 
   it('omits absent options rather than sending them as null', async () => {
     const body = await serializeRequest(optionsOf(), false)
-    for (const key of ['temperature', 'max_tokens', 'stop', 'reasoning_effort', 'tools', 'reasoning_summary']) {
+    for (const key of ['temperature', 'max_tokens', 'stop', 'reasoning_effort', 'tools', 'reasoning_summary', 'verbosity']) {
       expect(body, key).not.toHaveProperty(key)
     }
   })
@@ -333,7 +332,7 @@ describe('serializeRequest', () => {
       maxTokens: 1234,
       stop: ['###'],
       reasoningEffort: 'high' as never,
-    }), false, undefined, 'auto')
+    }), false)
     expect(body).toMatchObject({
       temperature: 0.2,
       max_tokens: 1234,
@@ -341,23 +340,43 @@ describe('serializeRequest', () => {
       reasoning_effort: 'high',
       reasoning_summary: 'auto',
     })
+    // An effort on its own never carries verbosity.
+    expect(body).not.toHaveProperty('verbosity')
   })
 
   it('lets an explicit caller temperature win over the catalog figure', async () => {
-    const explicit = await serializeRequest(optionsOf({ temperature: 0.1 }), false, undefined, undefined, 0.9)
+    const explicit = await serializeRequest(optionsOf({ temperature: 0.1 }), false, undefined, 0.9)
     expect(explicit.temperature).toBe(0.1)
 
     // With no preference expressed, the catalog's figure fills the gap.
-    const filled = await serializeRequest(optionsOf(), false, undefined, undefined, 0.9)
+    const filled = await serializeRequest(optionsOf(), false, undefined, 0.9)
     expect(filled.temperature).toBe(0.9)
   })
 
-  it('sends a summary only alongside the effort it qualifies', async () => {
-    const noEffort = await serializeRequest(optionsOf(), false, undefined, 'auto')
-    expect(noEffort).not.toHaveProperty('reasoning_summary')
+  it('gates the companion fields on the thinking path and the effort separately', async () => {
+    const serialize = (over: Partial<GenerateOptions>, thinking: boolean) =>
+      serializeRequest(optionsOf(over), false, undefined, undefined, undefined, thinking)
 
-    const noSummary = await serializeRequest(optionsOf({ reasoningEffort: 'max' as never }), false)
-    expect(noSummary).not.toHaveProperty('reasoning_summary')
+    // Thinking active without an effort: both companions ride.
+    const thinkingOnly = await serialize({}, true)
+    expect(thinkingOnly).not.toHaveProperty('reasoning_effort')
+    expect(thinkingOnly.reasoning_summary).toBe('auto')
+    expect(thinkingOnly.verbosity).toBe('high')
+
+    // An effort without the thinking path: summary only, no verbosity.
+    const effortOnly = await serialize({ reasoningEffort: 'max' as never }, false)
+    expect(effortOnly.reasoning_summary).toBe('auto')
+    expect(effortOnly).not.toHaveProperty('verbosity')
+
+    // Neither: neither companion is sent.
+    const neither = await serialize({}, false)
+    expect(neither).not.toHaveProperty('reasoning_summary')
+    expect(neither).not.toHaveProperty('verbosity')
+
+    // Both together keep both companions.
+    const both = await serialize({ reasoningEffort: 'max' as never }, true)
+    expect(both.reasoning_summary).toBe('auto')
+    expect(both.verbosity).toBe('high')
   })
 
   it('prepends the one-shot system prompt ahead of the messages', async () => {
@@ -428,7 +447,6 @@ describe('serializeRequest', () => {
       optionsOf({ messages }),
       true,
       reader,
-      undefined,
       undefined,
       { maxImages: 10, maxBytes: 5 },
     )).rejects.toMatchObject({

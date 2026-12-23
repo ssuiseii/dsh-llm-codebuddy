@@ -401,6 +401,12 @@ export interface WireChunk {
       reasoning_content?: string | null
       reasoning?: string | null
       tool_calls?: WireToolCall[] | null
+      /**
+       * Signed-model replay metadata riding the delta; merged across chunks
+       * and returned on later requests so the upstream honours the replayed
+       * reasoning. Explicitly `null` on models that do not sign.
+       */
+      extra_fields?: unknown
     } | null
     finish_reason?: string | null
   }[] | null
@@ -419,9 +425,14 @@ export type WireContentPart =
 /** One wire message sent to the chat endpoint. */
 export interface WireMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'
-  /** Plain text, or content parts when the message carries images. */
-  content: string | WireContentPart[]
+  /**
+   * Plain text, content parts when the message carries images, or `null`
+   * on an assistant turn that carries only reasoning and tool calls.
+   */
+  content: string | WireContentPart[] | null
   reasoning?: string
+  /** Signed-model replay metadata returned with the reasoning it signs. */
+  extra_fields?: Record<string, unknown>
   tool_call_id?: string
   tool_calls?: {
     id: string
@@ -452,8 +463,10 @@ export interface WireRequest {
   stop?: string[]
   /** OpenAI-compatible thinking level; CodeBuddy's own effort vocabulary. */
   reasoning_effort?: string
-  /** Thinking-summary level, sent alongside `reasoning_effort`. */
+  /** Automatic thinking summary, sent when thinking is active or an effort is. */
   reasoning_summary?: string
+  /** Answer verbosity, sent only on the active thinking path. */
+  verbosity?: string
 }
 
 /** One search hit from `/agenttool/v1/search`. */

@@ -12,6 +12,8 @@
 
 import { EMPTY_RESPONSE_CODE, LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, FinishReason, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
+import { mergeExtraFields, replayState } from './replay.js'
+import type { ExtraFields, ReplayBlock } from './replay.js'
 import { DONE } from './sse.js'
 import type { WireChunk, WireUsage } from './types.js'
 
@@ -184,6 +186,8 @@ function closeBlock(block: OpenBlock, tools: readonly ToolDefinition[]): Content
  * Consume `[DONE]`-terminated SSE payloads and yield harness chunks.
  * @param payloads - payloads from `parseSse`.
  * @param tools - original Tool schemas used to repair CodeBuddy wire arguments.
+ * @param model - the routed model, recorded in replay metadata when the
+ *   stream carries signed-model `extra_fields`.
  * @returns deltas as they arrive, with block ends, usage, and finish flushed at `[DONE]`.
  * @throws LlmError `MALFORMED_RESPONSE` on unparseable JSON, `STREAM_CLOSED`
  *   when the payload source ends without the sentinel.
@@ -191,6 +195,7 @@ function closeBlock(block: OpenBlock, tools: readonly ToolDefinition[]): Content
 export async function* translate(
   payloads: AsyncIterable<string>,
   tools: readonly ToolDefinition[] = [],
+  model?: string,
 ): AsyncGenerator<StreamChunk> {
   let nextIndex = 0
   let textBlock: OpenBlock | undefined
@@ -199,6 +204,7 @@ export async function* translate(
   const order: OpenBlock[] = []
   let pendingFinish: FinishReason | undefined
   let pendingUsage: TokenUsage | undefined
+  let extraFields: ExtraFields | undefined
 
   const open = (kind: OpenBlock['kind']): OpenBlock => {
     const block: OpenBlock = { index: nextIndex++, kind, text: '' }
@@ -219,6 +225,18 @@ export async function* translate(
       }
       if (pendingUsage !== undefined) yield { type: 'usage', usage: pendingUsage }
       const reason = pendingFinish ?? { kind: 'stop' as const }
+      // Signed-model metadata rides the finish chunk as a replay envelope,
+      // one entry per emitted block in first-seen order so assembly keeps
+      // it aligned with the stored content. Reasoning and tool-call blocks
+      // carry the merged record; text blocks carry none.
+      const fields = extraFields
+      const replay = model !== undefined && model.length > 0
+        && fields !== undefined && order.length > 0
+        ? replayState(model, order.map((block): ReplayBlock => ({
+            type: block.kind,
+            ...block.kind === 'text' ? {} : { extra_fields: fields },
+          })))
+        : undefined
       yield {
         type: 'finish',
         // A clean stop that produced no content at all is a degenerate
@@ -233,6 +251,7 @@ export async function* translate(
               },
             }
           : reason,
+        ...replay === undefined ? {} : { replayState: replay },
       }
       return
     }
@@ -249,6 +268,11 @@ export async function* translate(
     for (const choice of chunk.choices ?? []) {
       if (typeof choice !== 'object' || choice === null) throw malformed(payload)
       const delta = choice.delta
+
+      // Signed models spread `extra_fields` across deltas; the merged
+      // record is what later requests return. Unsigned models send an
+      // explicit null, which the merge treats as no update.
+      extraFields = mergeExtraFields(extraFields, delta?.extra_fields)
 
       // Reasoning first: thinking models interleave it ahead of visible text.
       // CodeBuddy models vary in which field they use, so both spellings are

@@ -12,10 +12,10 @@
  */
 
 import {
+  CODEBUDDY_CLI_USER_AGENT,
   CODE_AUTH_PENDING,
   LOGIN_POLL_INTERVAL_MS,
   LOGIN_TIMEOUT_MS,
-  catalogUserAgentOf,
   endpointOf,
 } from './constants.js'
 import type { CodeBuddySiteId } from './constants.js'
@@ -294,7 +294,7 @@ export async function getConfig(
 ): Promise<CodeBuddyConfig> {
   const headers: Record<string, string> = {
     'Accept': 'application/json',
-    'User-Agent': catalogUserAgentOf(identity.site),
+    'User-Agent': CODEBUDDY_CLI_USER_AGENT,
     'Authorization': `Bearer ${identity.accessToken}`,
     'X-Domain': identity.domain,
     'X-User-Id': identity.uid,
