@@ -5,7 +5,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { ImageVariantId } from '@deepseek-ai/dsh-attachment'
 import type { ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
-import { CodeBuddyAdapter, httpErrorCode } from '../src/adapter.js'
+import { CodeBuddyAdapter, applySamplingSettings, httpErrorCode } from '../src/adapter.js'
 import type { CodeBuddyConnectionOptions } from '../src/adapter.js'
 import { NotLoggedInError, SessionUnavailableError } from '../src/session.js'
 import type { CodeBuddyModel } from '../src/types.js'
@@ -37,12 +37,14 @@ function adapterOf(
   session: ReturnType<typeof sessionOf>,
   connection: CodeBuddyConnectionOptions = DEFAULT_CONNECTION,
   turnOf?: (sessionId: string) => number | undefined,
+  sampling?: () => { temperature?: number, maxTokens?: number },
 ) {
   return new CodeBuddyAdapter({
     session: session as never,
     options: () => connection,
     language: () => undefined,
     ...turnOf === undefined ? {} : { turnOf: () => turnOf },
+    ...sampling === undefined ? {} : { sampling },
   })
 }
 
@@ -246,7 +248,72 @@ describe('httpErrorCode', () => {
   })
 })
 
+describe('applySamplingSettings', () => {
+  it('leaves the request untouched when no override is set', () => {
+    const options = { maxTokens: 393216 }
+    const applied = applySamplingSettings(options, {}, 393216)
+    expect(applied.options).toBe(options)
+    expect(applied.temperature).toBeUndefined()
+  })
+
+  it('replaces the materialized output cap with the setting', () => {
+    const applied = applySamplingSettings({ maxTokens: 393216 }, { maxTokens: 8000 }, 393216)
+    expect(applied.options.maxTokens).toBe(8000)
+  })
+
+  it('clamps the setting to the model cap so the service accepts the request', () => {
+    const applied = applySamplingSettings({ maxTokens: 4096 }, { maxTokens: 999999 }, 4096)
+    expect(applied.options.maxTokens).toBe(4096)
+  })
+
+  it('keeps the setting unclamped when the model discloses no cap', () => {
+    const applied = applySamplingSettings<{ maxTokens?: number }>({}, { maxTokens: 8000 }, undefined)
+    expect(applied.options.maxTokens).toBe(8000)
+  })
+
+  it('hands the temperature setting back as the fallback', () => {
+    const applied = applySamplingSettings({}, { temperature: 0.7 }, undefined)
+    expect(applied.temperature).toBe(0.7)
+    expect(applied.options).toEqual({})
+  })
+})
+
 describe('stream — request construction', () => {
+  it('sends the sampling settings, clamping the output cap to the model cap', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([{ choices: [{ delta: { content: 'ok' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }]))
+    vi.stubGlobal('fetch', fetchMock)
+    const models = [{ id: 'm', name: 'M', maxOutputTokens: 4096, temperature: 1.2 }] as CodeBuddyModel[]
+    const adapter = adapterOf(sessionOf({ models }), DEFAULT_CONNECTION, undefined, () => ({ temperature: 0.7, maxTokens: 999999 }))
+    await drain(adapter, { provider: 'codebuddy', model: 'm', messages: [], maxTokens: 393216 })
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    const body = JSON.parse(init.body as string) as { temperature?: number, max_tokens?: number }
+    expect(body.temperature).toBe(0.7)
+    expect(body.max_tokens).toBe(4096)
+  })
+
+  it('keeps a caller-named temperature over the setting', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([{ choices: [{ delta: { content: 'ok' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }]))
+    vi.stubGlobal('fetch', fetchMock)
+    const adapter = adapterOf(sessionOf(), DEFAULT_CONNECTION, undefined, () => ({ temperature: 0.7 }))
+    await drain(adapter, { provider: 'codebuddy', model: 'm', messages: [], temperature: 0.2 })
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    const body = JSON.parse(init.body as string) as { temperature?: number }
+    expect(body.temperature).toBe(0.2)
+  })
+
+  it('follows the catalog temperature when neither caller nor setting names one', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([{ choices: [{ delta: { content: 'ok' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }]))
+    vi.stubGlobal('fetch', fetchMock)
+    const models = [{ id: 'm', name: 'M', temperature: 1.2 }] as CodeBuddyModel[]
+    await drain(adapterOf(sessionOf({ models })), { provider: 'codebuddy', model: 'm', messages: [] })
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    const body = JSON.parse(init.body as string) as { temperature?: number, max_tokens?: number }
+    expect(body.temperature).toBe(1.2)
+    expect(body.max_tokens).toBeUndefined()
+  })
   it('posts to the credential site with the identity headers', async () => {
     const fetchMock = vi.fn(async () => sseResponse([{ choices: [{ delta: { content: 'ok' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }]))
     vi.stubGlobal('fetch', fetchMock)

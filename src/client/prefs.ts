@@ -21,10 +21,13 @@ import {
   DEFAULT_SHOW_USAGE,
   HIDDEN_MODELS_FIELD,
   HIDE_ALL_MODELS_FIELD,
+  MAX_TOKENS_FIELD,
   MODEL_ORDER_FIELD,
   SHOWN_MODELS_FIELD,
   SHOW_USAGE_FIELD,
+  TEMPERATURE_FIELD,
   isCreditUnit,
+  resolveSamplingSettings,
 } from '../settings.js'
 import type { CodeBuddySettings, CreditUnit } from '../settings.js'
 import { isAllModelsShown, isModelHidden } from './model-order.js'
@@ -68,6 +71,7 @@ function normalize(section: CodeBuddySettings): CodeBuddySettings {
   const {
     showUsage, customLimit, customLimitUnit, dangerPct,
     modelOrder, hiddenModels, hideAllModels, shownModels,
+    temperature, maxTokens,
   } = section
   const next: CodeBuddySettings = {
     showUsage: typeof showUsage === 'boolean' ? showUsage : DEFAULT_SHOW_USAGE,
@@ -86,6 +90,11 @@ function normalize(section: CodeBuddySettings): CodeBuddySettings {
   if (typeof customLimit === 'number' && Number.isFinite(customLimit) && customLimit >= CUSTOM_LIMIT_MIN) {
     next.customLimit = customLimit
   }
+  // Sampling overrides share the Host's bounds check: an unusable stored
+  // value reads as unset, so the row shows "follow the default" again.
+  const sampling = resolveSamplingSettings({ temperature, maxTokens })
+  if (sampling.temperature !== undefined) next.temperature = sampling.temperature
+  if (sampling.maxTokens !== undefined) next.maxTokens = sampling.maxTokens
   return next
 }
 
@@ -99,6 +108,8 @@ function equal(a: CodeBuddySettings, b: CodeBuddySettings): boolean {
     && sameIds(a.hiddenModels, b.hiddenModels)
     && a.hideAllModels === b.hideAllModels
     && sameIds(a.shownModels, b.shownModels)
+    && a.temperature === b.temperature
+    && a.maxTokens === b.maxTokens
 }
 
 /**
@@ -127,6 +138,10 @@ export interface CodeBuddyPrefs {
   setCustomLimitUnit(value: CreditUnit): void
   /** Set the danger-color threshold; `undefined` restores the default. */
   setDangerPct(value: number | undefined): void
+  /** Set the sampling temperature; `undefined` follows the caller and catalog. */
+  setTemperature(value: number | undefined): void
+  /** Set the per-request output cap; `undefined` follows the model default. */
+  setMaxTokens(value: number | undefined): void
   /**
    * Set the preferred display order of the provider's model ids. An empty
    * list restores the composition layer's own order by clearing the override,
@@ -219,6 +234,8 @@ export function createCodeBuddyPrefs(form: ConfigForm<CodeBuddySettings>): CodeB
         hideAllModels: current.hideAllModels,
         shownModels: current.shownModels,
       }
+      if (current.temperature !== undefined) next.temperature = current.temperature
+      if (current.maxTokens !== undefined) next.maxTokens = current.maxTokens
       if (value !== undefined) next.customLimit = value
       write(
         next,
@@ -239,6 +256,28 @@ export function createCodeBuddyPrefs(form: ConfigForm<CodeBuddySettings>): CodeB
         value === undefined
           ? () => form.unset(DANGER_PCT_FIELD)
           : () => form.set(DANGER_PCT_FIELD, value),
+      )
+    },
+    setTemperature: (value) => {
+      // Same absence contract as the cap: only a dropped key means
+      // "follow the caller and the catalog".
+      const { temperature: _dropped, ...rest } = current
+      const next: CodeBuddySettings = value === undefined ? rest : { ...rest, temperature: value }
+      write(
+        next,
+        value === undefined
+          ? () => form.unset(TEMPERATURE_FIELD)
+          : () => form.set(TEMPERATURE_FIELD, value),
+      )
+    },
+    setMaxTokens: (value) => {
+      const { maxTokens: _dropped, ...rest } = current
+      const next: CodeBuddySettings = value === undefined ? rest : { ...rest, maxTokens: value }
+      write(
+        next,
+        value === undefined
+          ? () => form.unset(MAX_TOKENS_FIELD)
+          : () => form.set(MAX_TOKENS_FIELD, value),
       )
     },
     setModelOrder: (order) => {

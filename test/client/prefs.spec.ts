@@ -8,9 +8,11 @@ import {
   DANGER_PCT_FIELD,
   HIDDEN_MODELS_FIELD,
   HIDE_ALL_MODELS_FIELD,
+  MAX_TOKENS_FIELD,
   MODEL_ORDER_FIELD,
   SHOWN_MODELS_FIELD,
   SHOW_USAGE_FIELD,
+  TEMPERATURE_FIELD,
 } from '../../src/settings.js'
 
 /** One queued write the fake form received. */
@@ -285,6 +287,43 @@ describe('optimistic writes', () => {
     prefs.setCustomLimitUnit('usd')
     expect(writes).toEqual([])
     await flush()
+  })
+
+  it('sets and clears the sampling overrides by key absence', async () => {
+    const { form, writes } = formOf({ initial: {} })
+    const prefs = createCodeBuddyPrefs(form)
+
+    prefs.setTemperature(0.7)
+    prefs.setMaxTokens(8000)
+    expect(prefs.getSnapshot().temperature).toBe(0.7)
+    expect(prefs.getSnapshot().maxTokens).toBe(8000)
+    expect(writes[0]).toEqual({ op: 'set', field: TEMPERATURE_FIELD, value: 0.7 })
+    expect(writes[1]).toEqual({ op: 'set', field: MAX_TOKENS_FIELD, value: 8000 })
+
+    prefs.setTemperature(undefined)
+    prefs.setMaxTokens(undefined)
+    expect(prefs.getSnapshot()).not.toHaveProperty('temperature')
+    expect(prefs.getSnapshot()).not.toHaveProperty('maxTokens')
+    expect(writes[2]).toEqual({ op: 'unset', field: TEMPERATURE_FIELD })
+    expect(writes[3]).toEqual({ op: 'unset', field: MAX_TOKENS_FIELD })
+    await flush()
+  })
+
+  it('keeps the sampling overrides when the custom cap is rewritten', async () => {
+    const { form } = formOf({ initial: { temperature: 0.7, maxTokens: 8000 } })
+    const prefs = createCodeBuddyPrefs(form)
+
+    prefs.setCustomLimit(100)
+    expect(prefs.getSnapshot().temperature).toBe(0.7)
+    expect(prefs.getSnapshot().maxTokens).toBe(8000)
+    await flush()
+  })
+
+  it('drops unusable stored sampling values back to following the default', () => {
+    const { form } = formOf({ initial: { temperature: 9 as never, maxTokens: 1.5 as never } })
+    const snapshot = createCodeBuddyPrefs(form).getSnapshot()
+    expect(snapshot).not.toHaveProperty('temperature')
+    expect(snapshot).not.toHaveProperty('maxTokens')
   })
 
   it('restores the default danger threshold when cleared', async () => {
