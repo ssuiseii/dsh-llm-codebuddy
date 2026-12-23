@@ -128,7 +128,7 @@ describe('serializeMessages — basic roles', () => {
     expect(wire[0]).toMatchObject({ role: 'assistant', content: '' })
   })
 
-  it('replays reasoning only on a tool-call turn', () => {
+  it('replays reasoning as the reasoning field on every reasoning-bearing turn', () => {
     const withCall = serializeMessages([createAssistantMessage({
       content: [
         { type: 'reasoning', text: 'thinking' },
@@ -136,13 +136,14 @@ describe('serializeMessages — basic roles', () => {
       ],
       source: { provider: 'codebuddy', model: 'm' },
     })], false)
-    expect(withCall[0]).toMatchObject({ reasoning_content: 'thinking' })
+    expect(withCall[0]).toMatchObject({ reasoning: 'thinking' })
+    expect(withCall[0]).not.toHaveProperty('reasoning_content')
 
-    // Elsewhere reasoning is ignored and would only cost tokens.
     const plain = serializeMessages([createAssistantMessage({
       content: [{ type: 'reasoning', text: 'thinking' }, { type: 'text', text: 'answer' }],
       source: { provider: 'codebuddy', model: 'm' },
     })], false)
+    expect(plain[0]).toMatchObject({ reasoning: 'thinking' })
     expect(plain[0]).not.toHaveProperty('reasoning_content')
   })
 

@@ -252,9 +252,12 @@ export async function* translate(
 
       // Reasoning first: thinking models interleave it ahead of visible text.
       // CodeBuddy models vary in which field they use, so both spellings are
-      // accepted. An empty first delta must not open a block.
-      const reasoning = delta?.reasoning_content ?? delta?.reasoning
-      if (typeof reasoning === 'string' && reasoning.length > 0) {
+      // accepted. An empty first delta must not open a block, and an empty
+      // reasoning_content must not shadow a populated reasoning field, so the
+      // first non-empty spelling wins rather than the first non-nullish one.
+      const reasoning = [delta?.reasoning_content, delta?.reasoning]
+        .find((value): value is string => typeof value === 'string' && value.length > 0)
+      if (reasoning !== undefined) {
         if (reasoningBlock === undefined) {
           reasoningBlock = open('reasoning')
           yield { type: 'block-start', index: reasoningBlock.index, blockType: 'reasoning' }

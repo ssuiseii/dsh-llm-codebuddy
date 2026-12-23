@@ -77,6 +77,24 @@ describe('translate — text and reasoning', () => {
     ])
   })
 
+  it('does not let an empty reasoning_content shadow a populated reasoning field', async () => {
+    const chunks = await chunksOf([
+      delta({ reasoning_content: '', reasoning: 'think' }),
+      delta({ content: 'answer' }),
+      delta({}, 'stop'),
+      DONE,
+    ])
+    expect(summarize(chunks)).toEqual([
+      'block-start:0:reasoning',
+      'reasoning-delta:0:think',
+      'block-start:1:text',
+      'text-delta:1:answer',
+      'block-end:0:reasoning',
+      'block-end:1:text',
+      'finish:stop',
+    ])
+  })
+
   it('ignores an empty delta rather than opening a block', async () => {
     const chunks = await chunksOf([
       delta({ content: '', reasoning_content: '' }),
