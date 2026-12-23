@@ -60,27 +60,56 @@ export function endpointOf(site: CodeBuddySiteId): string {
   return CODEBUDDY_SITES[site]
 }
 
-/** Version this client reports to the service. */
+/** Version this client reports on the meter plane. */
 export const CODEBUDDY_IDE_VERSION = '4.12.0'
 
-/** The user-agent this client reports on the chat and meter planes. */
+/** The user-agent this client reports on the meter plane. */
 export const CODEBUDDY_IDE_USER_AGENT = `CodeBuddyIDE/${CODEBUDDY_IDE_VERSION}`
 
-/** The WorkBuddy product's user-agent, for the international catalog read. */
-export const WORKBUDDY_USER_AGENT = 'WorkBuddy/5.7.2 CLI/2.156.0'
+/**
+ * The upstream CLI release whose chat and catalog user-agent this client
+ * mirrors. Update this one value when that release moves.
+ */
+export const CODEBUDDY_CLI_VERSION = '2.191.5'
 
 /**
- * The user-agent the catalog read reports.
+ * Build the upstream CLI user-agent around an existing value.
  *
- * `/v3/config` keys its listing per product name: the international host
- * serves its full list only to the CLI agent, every other context keeps the
- * IDE agent.
- * @param site - the site id.
- * @returns the `User-Agent` header value for the catalog read.
+ * The platform and product segments come first, in that order, unless the
+ * existing value already starts with both. An extension is appended unless
+ * the existing value already ends with it. Segments and extension are kept
+ * whole; only the duplicate checks split them into whitespace tokens.
+ * @param existing - a user-agent already present on the request.
+ * @param extension - an optional suffix segment.
+ * @returns the merged `User-Agent` header value.
  */
-export function catalogUserAgentOf(site: CodeBuddySiteId): string {
-  return site === 'intl' ? WORKBUDDY_USER_AGENT : CODEBUDDY_IDE_USER_AGENT
+export function buildCodeBuddyUserAgent(existing = '', extension = ''): string {
+  const existingTrimmed = existing.trim()
+  const existingTokens = existingTrimmed === '' ? [] : existingTrimmed.split(/\s+/)
+  const segments = [
+    `CLI/${CODEBUDDY_CLI_VERSION}`,
+    `CodeBuddy/${CODEBUDDY_CLI_VERSION}`,
+  ]
+  const segmentTokens = segments.flatMap(segment => segment.trim().split(/\s+/)).filter(Boolean)
+  const extensionTrimmed = extension.trim()
+  const extensionTokens = extensionTrimmed === '' ? [] : extensionTrimmed.split(/\s+/)
+  const hasSegmentPrefix = segmentTokens.length > 0
+    && existingTokens.length >= segmentTokens.length
+    && segmentTokens.every((token, index) => existingTokens[index] === token)
+  const hasExtensionSuffix = extensionTokens.length > 0
+    && existingTokens.length >= extensionTokens.length
+    && extensionTokens.every(
+      (token, index) => existingTokens[existingTokens.length - extensionTokens.length + index] === token,
+    )
+  return [
+    ...hasSegmentPrefix ? [] : segments,
+    ...existingTrimmed === '' ? [] : [existingTrimmed],
+    ...hasExtensionSuffix || extensionTrimmed === '' ? [] : [extensionTrimmed],
+  ].join(' ')
 }
+
+/** The user-agent reported on the chat and catalog planes. */
+export const CODEBUDDY_CLI_USER_AGENT = buildCodeBuddyUserAgent()
 
 /**
  * Context capacity assumed for a model the catalog does not describe at all.
@@ -95,7 +124,7 @@ export function catalogUserAgentOf(site: CodeBuddySiteId): string {
 export const DEFAULT_CONTEXT_WINDOW = 128_000
 
 /** Output cap assumed for an unlisted model; a convention, as above. */
-export const DEFAULT_MAX_TOKENS = 8_192
+export const DEFAULT_MAX_TOKENS = 32_000
 
 /** Default maximum provider idle time while one stream read is outstanding. */
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000
