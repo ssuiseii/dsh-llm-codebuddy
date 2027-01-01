@@ -16,7 +16,7 @@ import { ConfigRequestError, getConfig, refreshAccessToken } from './codebuddy.j
 import type { CodeBuddyIdentity } from './codebuddy.js'
 import { fetchUsage } from './usage.js'
 import type { UsageSnapshot } from './usage.js'
-import { loadStorage, saveStorage } from './storage.js'
+import { accountIdOf, loadStorage, updateStorage } from './storage.js'
 import type { CodeBuddyStorage } from './storage.js'
 import { cliModels, normalizeCredits } from './types.js'
 import type { CodeBuddyModel, CodeBuddyModelPromotion } from './types.js'
@@ -361,13 +361,24 @@ export class CodeBuddySession {
       },
       account: storage.account,
     }
-    this.storage = next
+    // Adopt the refreshed credential into the cache only when the cache
+    // still holds this account. A switch or sign-out during the refresh
+    // invalidated the cache and may have loaded another account into it;
+    // overwriting that would silently authenticate later requests as the
+    // account the user just left. A cache reloaded with this same account
+    // holds the spent refresh token, so it must still take the fresh one.
+    if (this.storage !== undefined && accountIdOf(this.storage) === accountIdOf(next)) {
+      this.storage = next
+    }
     // A catalog read under the old token is still valid, but the write below
     // may fail and leave the next process on a stale token; the catalog is
     // cheap to re-read, so it is dropped rather than reasoned about.
     this.catalog = undefined
     try {
-      await saveStorage(next)
+      // Update, not save: the rotated tokens belong to this account and
+      // must not pull the active pointer back after a switch, nor
+      // resurrect the account after a sign-out.
+      await updateStorage(next)
     } catch (error) {
       // The refreshed token works for this process even if it could not be
       // persisted; failing the request would turn a storage problem into an

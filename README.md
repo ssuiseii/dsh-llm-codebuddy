@@ -38,7 +38,9 @@ dsh plugin --profile web add @shatyuka/dsh-llm-codebuddy
 
 Open **Settings → CodeBuddy** in the Web UI and pick a site: **Sign in (China)** for [copilot.tencent.com](https://copilot.tencent.com) or **Sign in (Intl)** for [www.codebuddy.ai](https://www.codebuddy.ai). The browser login opens in a new tab; the harness writes the credential automatically. No terminal needed.
 
-The two sites are the same service on different hosts but hold **separate accounts** — one site's account does not work on the other — so the site is chosen per sign-in and recorded with the credential. Every later request goes to the host that issued it. To move to the other site, sign out and sign in again.
+The two sites are the same service on different hosts but hold **separate accounts** — one site's account does not work on the other — so the site is chosen per sign-in and recorded with the credential. Every later request goes to the host that issued it.
+
+Several accounts can stay signed in at once, across both sites. **Add account** on the settings page signs another one in without signing the current one out, **Switch** makes a stored account the active one, and **Remove** drops one account; signing out removes only the active account and lands on the next stored one. Switching needs no sign-in round trip, so an account that hits its limit can be swapped for another in one click.
 
 Alternatively, sign in from the terminal:
 
@@ -54,7 +56,7 @@ dsh plugin --profile web exec dsh-codebuddy-login --site intl
 # Show the signed-in account, its site, and the model list
 dsh plugin --profile web exec dsh-codebuddy-login --status
 
-# Remove the stored credential
+# Remove the active account (other stored accounts stay)
 dsh plugin --profile web exec dsh-codebuddy-login --logout
 ```
 

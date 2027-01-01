@@ -38,7 +38,9 @@ dsh plugin --profile web add @shatyuka/dsh-llm-codebuddy
 
 在 Web UI 中打开 **设置 → CodeBuddy**，选择站点：**登录中国站**（[copilot.tencent.com](https://copilot.tencent.com)）或 **登录国际站**（[www.codebuddy.ai](https://www.codebuddy.ai)）。浏览器登录页会在新标签页打开，harness 自动写入凭据，无需使用终端。
 
-两个站点是同一服务部署在不同域名，但**账号互不通用**——一个站的账号无法在另一个站使用——因此站点在每次登录时选择，并随凭据一并记录，之后所有请求都会发往签发该凭据的站点。要换到另一个站，退出登录后重新登录即可。
+两个站点是同一服务部署在不同域名，但**账号互不通用**——一个站的账号无法在另一个站使用——因此站点在每次登录时选择，并随凭据一并记录，之后所有请求都会发往签发该凭据的站点。
+
+多个账号可以同时保持登录，跨两个站点也可以。设置页的**添加账号**在不退出当前账号的情况下登录另一个账号，**切换**把某个已保存账号设为当前账号，**移除**删除单个账号；退出登录只移除当前账号，并自动落到下一个已保存账号。切换无需重新登录，某个账号额度用完时一键即可换到另一个。
 
 也可以从终端登录：
 
@@ -54,7 +56,7 @@ dsh plugin --profile web exec dsh-codebuddy-login --site intl
 # 查看登录账号、所属站点与模型列表
 dsh plugin --profile web exec dsh-codebuddy-login --status
 
-# 删除已保存的凭据
+# 移除当前账号（其他已保存账号保留）
 dsh plugin --profile web exec dsh-codebuddy-login --logout
 ```
 

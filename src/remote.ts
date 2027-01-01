@@ -14,6 +14,8 @@ import type {
   CodeBuddyLoginPoll,
   CodeBuddyLoginStart,
   CodeBuddyModelsResult,
+  CodeBuddyRemoveResult,
+  CodeBuddySwitchResult,
   CodeBuddyUsageResult,
 } from './protocol.js'
 
@@ -59,10 +61,22 @@ export class CodeBuddyRemote extends TypertRemoteService {
     return this.service.cancelLogin(state)
   }
 
-  /** Cancel every in-flight handshake, then clear the stored credential. */
+  /** Cancel every in-flight handshake, then remove the active account. */
   @Remote
   logout(): Promise<void> {
     return this.service.logout()
+  }
+
+  /** Make a stored account the active one. */
+  @Remote
+  switchAccount(id: string): Promise<CodeBuddySwitchResult> {
+    return this.service.switchAccount(id)
+  }
+
+  /** Remove one stored account. */
+  @Remote
+  removeAccount(id: string): Promise<CodeBuddyRemoveResult> {
+    return this.service.removeAccount(id)
   }
 
   /** Read the metering windows of the signed-in account. */

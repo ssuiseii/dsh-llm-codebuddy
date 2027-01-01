@@ -15,31 +15,37 @@ import { getLoginAccount, pollAuthToken, requestAuthState } from './codebuddy.js
 import { buildStorage } from './login.js'
 import type { CodeBuddySiteId } from './constants.js'
 import type { CodeBuddySession } from './session.js'
-import { clearStorage, loadStorage, saveStorage } from './storage.js'
-import type { CodeBuddyStorage } from './storage.js'
+import { clearStorage, listAccounts, removeAccount, saveStorage, switchAccount } from './storage.js'
+import type { CodeBuddyAccountEntry, CodeBuddyStorage } from './storage.js'
 import { hasDisclosedCapacity, isPromotionActive } from './types.js'
 import { prefersChinese } from './locale.js'
 import type { MessageLocale } from './locale.js'
 import type { CodeBuddyModel, CodeBuddyModelPromotion, CodeBuddyPromotionDiscount } from './types.js'
 import type { UsageSnapshot, UsageWindow } from './usage.js'
 import type {
+  CodeBuddyAccountView,
   CodeBuddyAuthStatus,
   CodeBuddyLoginPoll,
   CodeBuddyLoginStart,
   CodeBuddyModelEntry,
   CodeBuddyModelsResult,
   CodeBuddyPromotionView,
+  CodeBuddyRemoveResult,
+  CodeBuddySwitchResult,
   CodeBuddyUsageResult,
   CodeBuddyUsageWindow,
 } from './protocol.js'
 
 export type {
+  CodeBuddyAccountView,
   CodeBuddyAuthStatus,
   CodeBuddyLoginPoll,
   CodeBuddyLoginStart,
   CodeBuddyModelEntry,
   CodeBuddyModelsResult,
   CodeBuddyPromotionView,
+  CodeBuddyRemoveResult,
+  CodeBuddySwitchResult,
   CodeBuddyUsageResult,
   CodeBuddyUsageWindow,
 } from './protocol.js'
@@ -165,14 +171,40 @@ function parseRateLabel(label: string | undefined): string | undefined {
 }
 
 /**
+ * Project one stored account into the browser-safe view.
+ *
+ * Expiry is judged locally from the refresh-token deadline: probing a
+ * non-active account would spend its rotating refresh token just to render
+ * a list, and a merely stale access token refreshes on first use anyway.
+ * @param entry - the stored account entry.
+ * @param now - the current epoch ms.
+ * @returns the client-safe projection.
+ */
+function projectAccount(entry: CodeBuddyAccountEntry, now: number): CodeBuddyAccountView {
+  const { storage } = entry
+  return {
+    id: entry.id,
+    nickname: storage.account.nickname,
+    uid: storage.account.uid,
+    site: storage.site,
+    active: entry.active,
+    expired: storage.auth.refreshExpiresAt <= now,
+    ...storage.account.enterpriseId === undefined ? {} : { enterpriseId: storage.account.enterpriseId },
+    ...storage.account.enterpriseName === undefined ? {} : { enterpriseName: storage.account.enterpriseName },
+  }
+}
+
+/**
  * The CodeBuddy service.
  *
  * A handshake is started by `startLogin`, polled to completion by `pollLogin`
  * (or released early by `cancelLogin`), and its credential is picked up by the
  * adapter's `CodeBuddySession` on its next request — so a login completed
  * through the UI reaches a running harness without a restart. `logout` cancels
- * any in-flight handshake first, then clears the file and invalidates the
- * session cache.
+ * any in-flight handshake first, then removes the active account and
+ * invalidates the session cache. Several accounts can be stored at once;
+ * `switchAccount` moves the active pointer between them with the same
+ * invalidation, so no sign-in round trip is needed to change accounts.
  */
 export class CodeBuddyService {
   /** In-flight handshakes by state id. */
@@ -196,14 +228,21 @@ export class CodeBuddyService {
    * @returns the current auth status; `loggedIn` is false when nothing usable is stored.
    */
   async status(): Promise<CodeBuddyAuthStatus> {
-    const stored = await loadStorage()
-    if (stored === undefined) {
+    const entries = await listAccounts()
+    const active = entries.find(entry => entry.active)
+    if (active === undefined) {
       return { loggedIn: false }
     }
+    const stored = active.storage
+    const now = Date.now()
+    const accounts = entries.map(entry => projectAccount(entry, now))
     if (!(await this.session?.isUsable() ?? true)) {
       // A credential is on disk but cannot authenticate: report the expiry so
       // the page asks for a fresh sign-in instead of looking merely unused.
-      return { loggedIn: false, expired: true }
+      // The account list still rides along: switching to a stored account
+      // that has not expired is the other remedy, and hiding the list would
+      // leave sign-in as the only visible one.
+      return { loggedIn: false, expired: true, activeId: active.id, accounts }
     }
     return {
       loggedIn: true,
@@ -215,6 +254,8 @@ export class CodeBuddyService {
       ...stored.account.enterpriseName === undefined ? {} : { enterpriseName: stored.account.enterpriseName },
       ...stored.account.enterpriseUserName === undefined ? {} : { enterpriseUserName: stored.account.enterpriseUserName },
       ...stored.account.departmentFullName === undefined ? {} : { departmentFullName: stored.account.departmentFullName },
+      activeId: active.id,
+      accounts,
     }
   }
 
@@ -291,16 +332,60 @@ export class CodeBuddyService {
     await Promise.all(pending.map(entry => entry.promise))
   }
 
-  /** Remove the stored credential. */
+  /**
+   * Remove the active account's credential.
+   *
+   * Sign-out is per-account: other stored accounts survive, and the first
+   * of them becomes active, so leaving one account lands on another stored
+   * one rather than a signed-out page.
+   */
   async logout(): Promise<void> {
     await this.cancelAllLogins()
     await clearStorage()
-    // Drop the in-memory cache so the next request re-reads disk (finds
-    // nothing) instead of serving the now-revoked token.
+    // Drop the in-memory cache so the next request re-reads disk instead of
+    // serving the now-removed account's token.
     this.session?.invalidate()
     // The picker's model list belonged to the account that just left; announce
-    // so the client drops it instead of showing a signed-out user its models.
+    // so the client drops it and re-reads whichever account is active now.
     this.session?.announceCatalogChange()
+  }
+
+  /**
+   * Make a stored account the active one, without a sign-in round trip.
+   * @param id - the account id to activate.
+   * @returns whether the switch happened; an unknown id changes nothing.
+   */
+  async switchAccount(id: string): Promise<CodeBuddySwitchResult> {
+    const target = await switchAccount(id)
+    if (target === undefined) return { switched: false }
+    // The session caches the previous account's credential and catalog;
+    // both must go so the next request authenticates as the new account
+    // and the picker drops the previous account's model list.
+    this.session?.invalidate()
+    this.session?.announceCatalogChange()
+    return { switched: true, activeId: id, nickname: target.account.nickname }
+  }
+
+  /**
+   * Remove one stored account.
+   *
+   * Removing the active account behaves like signing out of it: the first
+   * remaining account becomes active and the session cache and catalog are
+   * dropped. Removing any other account leaves the running session alone.
+   * @param id - the account id to remove.
+   * @returns whether an account was removed, and which is active now.
+   */
+  async removeAccount(id: string): Promise<CodeBuddyRemoveResult> {
+    const before = await listAccounts()
+    const wasActive = before.some(entry => entry.id === id && entry.active)
+    const removed = await removeAccount(id)
+    if (!removed) return { removed: false }
+    if (wasActive) {
+      this.session?.invalidate()
+      this.session?.announceCatalogChange()
+    }
+    const after = await listAccounts()
+    return { removed: true, activeId: after.find(entry => entry.active)?.id ?? null }
   }
 
   /**

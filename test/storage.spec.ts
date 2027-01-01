@@ -3,10 +3,15 @@ import { chmod, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  accountIdOf,
   clearStorage,
   getStoragePath,
+  listAccounts,
   loadStorage,
+  removeAccount,
   saveStorage,
+  switchAccount,
+  updateStorage,
 } from '../src/storage.js'
 import type { CodeBuddyStorage } from '../src/storage.js'
 
@@ -94,8 +99,12 @@ describe('saveStorage / loadStorage', () => {
   it('writes indented JSON, not a single line', async () => {
     await saveStorage(credential())
     const raw = await readFile(credentialPath, 'utf-8')
-    expect(raw).toContain('\n  "auth"')
-    expect(JSON.parse(raw)).toMatchObject({ site: 'cn' })
+    expect(raw).toContain('\n  "version": 2')
+    expect(JSON.parse(raw)).toMatchObject({
+      version: 2,
+      activeId: accountIdOf(credential()),
+      accounts: [{ site: 'cn' }],
+    })
   })
 
   it('replaces an existing credential atomically', async () => {
@@ -223,5 +232,162 @@ describe('clearStorage', () => {
   it('treats an already-absent file as the desired end state', async () => {
     await expect(clearStorage()).resolves.toBeUndefined()
     await expect(clearStorage()).resolves.toBeUndefined()
+  })
+})
+
+describe('multiple accounts', () => {
+  const first = () => credential()
+  const second = () => credential({
+    site: 'intl',
+    auth: {
+      accessToken: 'access-2',
+      expiresAt: 1_700_000_000_000,
+      refreshToken: 'refresh-2',
+      refreshExpiresAt: 1_700_100_000_000,
+      domain: 'other.example',
+    },
+    account: { uid: 'uid-2', nickname: 'Second' },
+  })
+
+  it('keeps the first account when a second signs in, and activates the second', async () => {
+    await saveStorage(first())
+    await saveStorage(second())
+    const entries = await listAccounts()
+    expect(entries.map(entry => [entry.storage.account.uid, entry.active])).toEqual([
+      ['uid-1', false],
+      ['uid-2', true],
+    ])
+    await expect(loadStorage()).resolves.toEqual(second())
+  })
+
+  it('replaces a re-signed-in account in place instead of duplicating it', async () => {
+    await saveStorage(first())
+    await saveStorage(second())
+    const refreshed = credential({
+      auth: { ...first().auth, accessToken: 'access-1b', refreshToken: 'refresh-1b' },
+    })
+    await saveStorage(refreshed)
+    const entries = await listAccounts()
+    expect(entries).toHaveLength(2)
+    await expect(loadStorage()).resolves.toEqual(refreshed)
+  })
+
+  it('keeps the same uid on both sites and as personal/enterprise apart', async () => {
+    await saveStorage(credential({ account: { uid: 'same', nickname: 'CN' } }))
+    await saveStorage(credential({ site: 'intl', account: { uid: 'same', nickname: 'Intl' } }))
+    await saveStorage(credential({ account: { uid: 'same', nickname: 'Corp', enterpriseId: 'ent-1' } }))
+    expect(await listAccounts()).toHaveLength(3)
+  })
+
+  it('switches the active account and back', async () => {
+    await saveStorage(first())
+    await saveStorage(second())
+    await expect(switchAccount(accountIdOf(first()))).resolves.toEqual(first())
+    await expect(loadStorage()).resolves.toEqual(first())
+    await expect(switchAccount(accountIdOf(second()))).resolves.toEqual(second())
+    await expect(loadStorage()).resolves.toEqual(second())
+  })
+
+  it('changes nothing when switching to an unknown id', async () => {
+    await saveStorage(first())
+    const before = await readFile(credentialPath, 'utf-8')
+    await expect(switchAccount('cn:nobody:')).resolves.toBeUndefined()
+    await expect(readFile(credentialPath, 'utf-8')).resolves.toBe(before)
+    await expect(loadStorage()).resolves.toEqual(first())
+  })
+
+  it('updates refreshed tokens without moving the active pointer', async () => {
+    await saveStorage(first())
+    await saveStorage(second())
+    const refreshedFirst = credential({
+      auth: { ...first().auth, accessToken: 'access-1b', refreshToken: 'refresh-1b' },
+    })
+    await expect(updateStorage(refreshedFirst)).resolves.toBe(true)
+    // Still signed in as the second account; the first carries fresh tokens.
+    await expect(loadStorage()).resolves.toEqual(second())
+    await switchAccount(accountIdOf(first()))
+    await expect(loadStorage()).resolves.toEqual(refreshedFirst)
+  })
+
+  it('does not resurrect an account removed while its refresh was in flight', async () => {
+    await saveStorage(first())
+    await saveStorage(second())
+    await removeAccount(accountIdOf(first()))
+    await expect(updateStorage(first())).resolves.toBe(false)
+    expect((await listAccounts()).map(entry => entry.storage.account.uid)).toEqual(['uid-2'])
+  })
+
+  it('falls back to the remaining account when the active one is removed', async () => {
+    await saveStorage(first())
+    await saveStorage(second())
+    await expect(removeAccount(accountIdOf(second()))).resolves.toBe(true)
+    await expect(loadStorage()).resolves.toEqual(first())
+  })
+
+  it('leaves the active account alone when another is removed', async () => {
+    await saveStorage(first())
+    await saveStorage(second())
+    await expect(removeAccount(accountIdOf(first()))).resolves.toBe(true)
+    await expect(loadStorage()).resolves.toEqual(second())
+  })
+
+  it('reports signed out and removes the file when the last account goes', async () => {
+    await saveStorage(first())
+    await expect(removeAccount(accountIdOf(first()))).resolves.toBe(true)
+    await expect(loadStorage()).resolves.toBeUndefined()
+    await expect(stat(credentialPath)).rejects.toBeDefined()
+    await expect(removeAccount(accountIdOf(first()))).resolves.toBe(false)
+  })
+
+  it('signs out of the active account only, landing on the next stored one', async () => {
+    await saveStorage(first())
+    await saveStorage(second())
+    await clearStorage()
+    await expect(loadStorage()).resolves.toEqual(first())
+    await clearStorage()
+    await expect(loadStorage()).resolves.toBeUndefined()
+  })
+
+  it('loses neither the switch nor the refreshed tokens when they race', async () => {
+    await saveStorage(first())
+    await saveStorage(second())
+    const refreshedSecond = credential({
+      ...second(),
+      auth: { ...second().auth, accessToken: 'access-2b', refreshToken: 'refresh-2b' },
+    })
+    // A refresh of the outgoing account completing alongside the switch:
+    // serialization must keep both the new active pointer and the tokens.
+    await Promise.all([
+      switchAccount(accountIdOf(first())),
+      updateStorage(refreshedSecond),
+    ])
+    await expect(loadStorage()).resolves.toEqual(first())
+    await switchAccount(accountIdOf(second()))
+    await expect(loadStorage()).resolves.toEqual(refreshedSecond)
+  })
+
+  it('reads a legacy single-credential file as the active account and migrates on write', async () => {
+    await mkdir(join(home, 'nested'), { recursive: true })
+    await writeFile(credentialPath, JSON.stringify(first()), { mode: 0o600 })
+    await expect(loadStorage()).resolves.toEqual(first())
+    expect(await listAccounts()).toEqual([
+      { id: accountIdOf(first()), storage: first(), active: true },
+    ])
+    await saveStorage(second())
+    const parsed = JSON.parse(await readFile(credentialPath, 'utf-8')) as { version?: unknown }
+    expect(parsed.version).toBe(2)
+    expect(await listAccounts()).toHaveLength(2)
+    const stats = await stat(credentialPath)
+    expect(stats.mode & 0o777).toBe(0o600)
+  })
+
+  it('drops unusable entries and repairs a dangling active pointer', async () => {
+    await mkdir(join(home, 'nested'), { recursive: true })
+    await writeFile(credentialPath, JSON.stringify({
+      version: 2,
+      activeId: 'cn:gone:',
+      accounts: [{ broken: true }, first()],
+    }), { mode: 0o600 })
+    await expect(loadStorage()).resolves.toEqual(first())
   })
 })

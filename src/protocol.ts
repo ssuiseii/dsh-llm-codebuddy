@@ -7,6 +7,22 @@
 
 import type { CodeBuddySiteId } from './constants.js'
 
+/**
+ * One stored account as the settings page renders it. Display facts only:
+ * tokens never cross to the browser, and `expired` is the local
+ * refresh-token expiry check, not a probe of the account.
+ */
+export interface CodeBuddyAccountView {
+  id: string
+  nickname: string
+  uid: string
+  site: CodeBuddySiteId
+  active: boolean
+  expired: boolean
+  enterpriseId?: string
+  enterpriseName?: string
+}
+
 /** Current CodeBuddy authentication state. */
 export interface CodeBuddyAuthStatus {
   loggedIn: boolean
@@ -19,6 +35,27 @@ export interface CodeBuddyAuthStatus {
   enterpriseName?: string
   enterpriseUserName?: string
   departmentFullName?: string
+  /** Id of the active account, present whenever an account is stored. */
+  activeId?: string
+  /**
+   * Every stored account, present whenever one is stored — including when
+   * the active one is expired, so the page can offer switching away from it.
+   */
+  accounts?: CodeBuddyAccountView[]
+}
+
+/** Outcome of a switch request; an unknown id switches nothing. */
+export interface CodeBuddySwitchResult {
+  switched: boolean
+  activeId?: string
+  nickname?: string
+}
+
+/** Outcome of a remove request; an unknown id removes nothing. */
+export interface CodeBuddyRemoveResult {
+  removed: boolean
+  /** The account active after the removal, or null when none remains. */
+  activeId?: string | null
 }
 
 /** Browser-login handshake returned by `startLogin`. */
@@ -80,6 +117,8 @@ export interface CodeBuddyRpcMap {
   pollLogin: { request: { state: string }, response: CodeBuddyLoginPoll }
   cancelLogin: { request: { state: string }, response: void }
   logout: { request: Record<string, never>, response: void }
+  switchAccount: { request: { id: string }, response: CodeBuddySwitchResult }
+  removeAccount: { request: { id: string }, response: CodeBuddyRemoveResult }
   usage: { request: Record<string, never>, response: CodeBuddyUsageResult }
   models: { request: Record<string, never>, response: CodeBuddyModelsResult }
   reportLocale: { request: { tag: string }, response: void }
