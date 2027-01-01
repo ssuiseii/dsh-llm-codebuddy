@@ -55,20 +55,33 @@ export {
 } from './web.js'
 export { CodeBuddyRemote, CODEBUDDY_SERVICE } from './remote.js'
 export type {
+  CodeBuddyAccountView,
   CodeBuddyAuthStatus,
   CodeBuddyLoginStart,
   CodeBuddyLoginPoll,
   CodeBuddyModelEntry,
   CodeBuddyModelsResult,
   CodeBuddyPromotionView,
+  CodeBuddyRemoveResult,
+  CodeBuddySwitchResult,
   CodeBuddyUsageResult,
   CodeBuddyUsageWindow,
 } from './service.js'
 export { CodeBuddySession, NotLoggedInError, SessionUnavailableError } from './session.js'
 export { login } from './login.js'
 export type { LoginHooks, LoginResult } from './login.js'
-export { clearStorage, getStoragePath, loadStorage, saveStorage } from './storage.js'
-export type { CodeBuddyStorage } from './storage.js'
+export {
+  accountIdOf,
+  clearStorage,
+  getStoragePath,
+  listAccounts,
+  loadStorage,
+  removeAccount,
+  saveStorage,
+  switchAccount,
+  updateStorage,
+} from './storage.js'
+export type { CodeBuddyAccountEntry, CodeBuddyAccountStore, CodeBuddyStorage } from './storage.js'
 export { fetchUsage, fetchPersonalUsage, fetchEnterpriseUsage, parseUsage } from './usage.js'
 export type { UsageSnapshot, UsageWindow } from './usage.js'
 export { ConfigRequestError } from './codebuddy.js'

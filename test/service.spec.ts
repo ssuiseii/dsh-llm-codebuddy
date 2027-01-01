@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../src/storage.js', () => ({
-  loadStorage: vi.fn(),
-  saveStorage: vi.fn(),
-  clearStorage: vi.fn(),
-}))
+vi.mock('../src/storage.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/storage.js')>()
+  return {
+    ...actual,
+    saveStorage: vi.fn(),
+    clearStorage: vi.fn(),
+    listAccounts: vi.fn(),
+    switchAccount: vi.fn(),
+    removeAccount: vi.fn(),
+  }
+})
 
 vi.mock('../src/codebuddy.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/codebuddy.js')>()
@@ -21,15 +27,25 @@ import { CodeBuddyService } from '../src/service.js'
 import { CodeBuddyRemote } from '../src/remote.js'
 import { resolveSite } from '../src/constants.js'
 import { MessageLocale } from '../src/locale.js'
-import { clearStorage, loadStorage, saveStorage } from '../src/storage.js'
+import {
+  accountIdOf,
+  clearStorage,
+  listAccounts,
+  removeAccount,
+  saveStorage,
+  switchAccount,
+} from '../src/storage.js'
+import type { CodeBuddyAccountEntry } from '../src/storage.js'
 import { getLoginAccount, pollAuthToken, requestAuthState } from '../src/codebuddy.js'
 import type { CodeBuddyStorage } from '../src/storage.js'
 import type { CodeBuddyModel } from '../src/types.js'
 import type { UsageSnapshot } from '../src/usage.js'
 
-const load = vi.mocked(loadStorage)
+const list = vi.mocked(listAccounts)
 const save = vi.mocked(saveStorage)
 const clear = vi.mocked(clearStorage)
+const switchTo = vi.mocked(switchAccount)
+const remove = vi.mocked(removeAccount)
 const startState = vi.mocked(requestAuthState)
 const poll = vi.mocked(pollAuthToken)
 const account = vi.mocked(getLoginAccount)
@@ -48,6 +64,15 @@ function stored(over: Partial<CodeBuddyStorage> = {}): CodeBuddyStorage {
     account: { uid: 'uid-1', nickname: 'Nick' },
     ...over,
   }
+}
+
+/** Stored-account entries as the store reports them; the first is active. */
+function entries(...storages: CodeBuddyStorage[]): CodeBuddyAccountEntry[] {
+  return storages.map((storage, index) => ({
+    id: accountIdOf(storage),
+    storage,
+    active: index === 0,
+  }))
 }
 
 /** The measured identity the login flow persists. */
@@ -83,6 +108,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   save.mockResolvedValue()
   clear.mockResolvedValue()
+  list.mockResolvedValue([])
+  switchTo.mockResolvedValue(undefined)
+  remove.mockResolvedValue(false)
 })
 
 afterEach(() => {
@@ -91,14 +119,14 @@ afterEach(() => {
 
 describe('status', () => {
   it('reports signed out when nothing is stored', async () => {
-    load.mockResolvedValue(undefined)
+    list.mockResolvedValue([])
     await expect(new CodeBuddyService().status()).resolves.toEqual({ loggedIn: false })
   })
 
   it('reports the account facts of a usable credential', async () => {
-    load.mockResolvedValue(stored({
+    list.mockResolvedValue(entries(stored({
       account: { uid: 'u', nickname: 'Nick', uin: '123', enterpriseId: 'ent', enterpriseName: 'Corp', enterpriseUserName: 'nick', departmentFullName: 'R&D' },
-    }))
+    })))
     const status = await new CodeBuddyService(sessionOf({ usable: true }) as never).status()
     expect(status).toEqual({
       loggedIn: true,
@@ -110,11 +138,22 @@ describe('status', () => {
       enterpriseName: 'Corp',
       enterpriseUserName: 'nick',
       departmentFullName: 'R&D',
+      activeId: 'cn:u:ent',
+      accounts: [{
+        id: 'cn:u:ent',
+        nickname: 'Nick',
+        uid: 'u',
+        site: 'cn',
+        active: true,
+        expired: false,
+        enterpriseId: 'ent',
+        enterpriseName: 'Corp',
+      }],
     })
   })
 
   it('omits the fields the account did not disclose', async () => {
-    load.mockResolvedValue(stored({ account: { uid: 'u', nickname: 'Nick' } }))
+    list.mockResolvedValue(entries(stored({ account: { uid: 'u', nickname: 'Nick' } })))
     const status = await new CodeBuddyService(sessionOf() as never).status()
     for (const key of ['uin', 'enterpriseId', 'enterpriseName', 'enterpriseUserName', 'departmentFullName']) {
       expect(status, key).not.toHaveProperty(key)
@@ -122,9 +161,9 @@ describe('status', () => {
   })
 
   it('omits an empty domain rather than rendering a blank row', async () => {
-    load.mockResolvedValue(stored({
+    list.mockResolvedValue(entries(stored({
       auth: { accessToken: 'a', expiresAt: Date.now() + 1_000, refreshToken: 'r', refreshExpiresAt: Date.now() + 2_000, domain: '' },
-    }))
+    })))
     const status = await new CodeBuddyService(sessionOf() as never).status()
     expect(status).not.toHaveProperty('domain')
   })
@@ -132,13 +171,53 @@ describe('status', () => {
   it('reports an unusable credential as expired, not as merely unused', async () => {
     // Otherwise the page shows an account while every request fails and the
     // model list is empty.
-    load.mockResolvedValue(stored())
+    list.mockResolvedValue(entries(stored()))
     await expect(new CodeBuddyService(sessionOf({ usable: false }) as never).status())
-      .resolves.toEqual({ loggedIn: false, expired: true })
+      .resolves.toMatchObject({ loggedIn: false, expired: true })
+  })
+
+  it('still lists stored accounts when the active one is expired', async () => {
+    // Switching to the account that has not expired is the remedy that does
+    // not need a sign-in, so the list must survive the expired verdict.
+    const expired = stored({
+      auth: {
+        accessToken: 'a',
+        expiresAt: Date.now() - 1_000,
+        refreshToken: 'r',
+        refreshExpiresAt: Date.now() - 1_000,
+        domain: 'corp.example',
+      },
+    })
+    const fresh = stored({ site: 'intl', account: { uid: 'uid-2', nickname: 'Second' } })
+    list.mockResolvedValue(entries(expired, fresh))
+    const status = await new CodeBuddyService(sessionOf({ usable: false }) as never).status()
+    expect(status).toEqual({
+      loggedIn: false,
+      expired: true,
+      activeId: accountIdOf(expired),
+      accounts: [
+        {
+          id: accountIdOf(expired),
+          nickname: 'Nick',
+          uid: 'uid-1',
+          site: 'cn',
+          active: true,
+          expired: true,
+        },
+        {
+          id: accountIdOf(fresh),
+          nickname: 'Second',
+          uid: 'uid-2',
+          site: 'intl',
+          active: false,
+          expired: false,
+        },
+      ],
+    })
   })
 
   it('reports a stored credential as signed in when no session can probe it', async () => {
-    load.mockResolvedValue(stored())
+    list.mockResolvedValue(entries(stored()))
     await expect(new CodeBuddyService().status()).resolves.toMatchObject({ loggedIn: true })
   })
 })
@@ -466,6 +545,72 @@ describe('logout', () => {
     await service.logout()
     expect(clear).toHaveBeenCalledTimes(1)
     expect(save).not.toHaveBeenCalled()
+  })
+})
+
+describe('account switching', () => {
+  const second = () => stored({ site: 'intl', account: { uid: 'uid-2', nickname: 'Second' } })
+
+  it('switches the active account and invalidates both caches', async () => {
+    switchTo.mockResolvedValue(second())
+    const session = sessionOf()
+    const service = new CodeBuddyService(session as never)
+    await expect(service.switchAccount(accountIdOf(second()))).resolves.toEqual({
+      switched: true,
+      activeId: accountIdOf(second()),
+      nickname: 'Second',
+    })
+    expect(switchTo).toHaveBeenCalledWith(accountIdOf(second()))
+    expect(session.invalidate).toHaveBeenCalledTimes(1)
+    expect(session.announceCatalogChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('changes nothing when switching to an unknown account', async () => {
+    switchTo.mockResolvedValue(undefined)
+    const session = sessionOf()
+    const service = new CodeBuddyService(session as never)
+    await expect(service.switchAccount('cn:nobody:')).resolves.toEqual({ switched: false })
+    expect(session.invalidate).not.toHaveBeenCalled()
+    expect(session.announceCatalogChange).not.toHaveBeenCalled()
+  })
+
+  it('removing the active account invalidates and reports the fallback', async () => {
+    list
+      .mockResolvedValueOnce(entries(stored(), second()))
+      .mockResolvedValueOnce(entries(second()))
+    remove.mockResolvedValue(true)
+    const session = sessionOf()
+    const service = new CodeBuddyService(session as never)
+    await expect(service.removeAccount(accountIdOf(stored()))).resolves.toEqual({
+      removed: true,
+      activeId: accountIdOf(second()),
+    })
+    expect(session.invalidate).toHaveBeenCalledTimes(1)
+    expect(session.announceCatalogChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('removing a non-active account leaves the session alone', async () => {
+    list
+      .mockResolvedValueOnce(entries(stored(), second()))
+      .mockResolvedValueOnce(entries(stored()))
+    remove.mockResolvedValue(true)
+    const session = sessionOf()
+    const service = new CodeBuddyService(session as never)
+    await expect(service.removeAccount(accountIdOf(second()))).resolves.toEqual({
+      removed: true,
+      activeId: accountIdOf(stored()),
+    })
+    expect(session.invalidate).not.toHaveBeenCalled()
+    expect(session.announceCatalogChange).not.toHaveBeenCalled()
+  })
+
+  it('reports an unknown removal without touching the session', async () => {
+    list.mockResolvedValue(entries(stored()))
+    remove.mockResolvedValue(false)
+    const session = sessionOf()
+    const service = new CodeBuddyService(session as never)
+    await expect(service.removeAccount('cn:nobody:')).resolves.toEqual({ removed: false })
+    expect(session.invalidate).not.toHaveBeenCalled()
   })
 })
 

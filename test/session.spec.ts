@@ -3,10 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // The session owns no transport of its own: it composes the credential store,
 // the control-plane client, and the usage meter. Mocking those three is what
 // lets the tests drive expiry, refresh, and catalog timing deterministically.
-vi.mock('../src/storage.js', () => ({
-  loadStorage: vi.fn(),
-  saveStorage: vi.fn(),
-}))
+vi.mock('../src/storage.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/storage.js')>()
+  return {
+    // Identity derivation stays real: the refresh cache guard keys on it.
+    accountIdOf: actual.accountIdOf,
+    loadStorage: vi.fn(),
+    updateStorage: vi.fn(),
+  }
+})
 
 vi.mock('../src/codebuddy.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/codebuddy.js')>()
@@ -20,14 +25,14 @@ vi.mock('../src/codebuddy.js', async (importOriginal) => {
 vi.mock('../src/usage.js', () => ({ fetchUsage: vi.fn() }))
 
 import { CodeBuddySession, NotLoggedInError, SessionUnavailableError } from '../src/session.js'
-import { loadStorage, saveStorage } from '../src/storage.js'
+import { loadStorage, updateStorage } from '../src/storage.js'
 import { ConfigRequestError, getConfig, refreshAccessToken } from '../src/codebuddy.js'
 import { fetchUsage } from '../src/usage.js'
 import type { CodeBuddyStorage } from '../src/storage.js'
 import type { CodeBuddyModel } from '../src/types.js'
 
 const load = vi.mocked(loadStorage)
-const save = vi.mocked(saveStorage)
+const save = vi.mocked(updateStorage)
 const config = vi.mocked(getConfig)
 const refresh = vi.mocked(refreshAccessToken)
 const usage = vi.mocked(fetchUsage)
@@ -72,7 +77,7 @@ beforeEach(() => {
   // A signed-out default: every test that needs a credential says so, and a
   // `mockReturnValueOnce` override still wins for one call.
   load.mockResolvedValue(undefined)
-  save.mockResolvedValue()
+  save.mockResolvedValue(true)
 })
 
 afterEach(() => {
@@ -295,6 +300,36 @@ describe('token refresh', () => {
     load.mockResolvedValue(stored({ accessExpiresAt: Date.now() - 1_000 }))
     refresh.mockResolvedValue({ ok: true, token: refreshedToken({ domain: 'tenant.example' }) })
     await expect(new CodeBuddySession().identity()).resolves.toMatchObject({ domain: 'tenant.example' })
+  })
+
+  it('does not let a refresh completing after an account switch reclaim the cache', async () => {
+    // The user switches account while the outgoing account's refresh is in
+    // flight: the switch invalidates the cache and the next caller loads
+    // the new account. The late refresh must persist its rotated tokens
+    // for its own account without authenticating later requests as it.
+    load.mockResolvedValueOnce(stored({ accessExpiresAt: Date.now() - 1_000 }))
+    let releaseRefresh: (value: { ok: true, token: ReturnType<typeof refreshedToken> }) => void = () => {}
+    refresh.mockImplementation(() => new Promise((resolve) => { releaseRefresh = resolve }))
+    const session = new CodeBuddySession()
+    const inFlight = session.identity()
+    // Let the refresh get underway before the switch lands.
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+
+    session.invalidate()
+    load.mockResolvedValue(stored({ account: { uid: 'uid-2', nickname: 'Second' } }))
+    await expect(session.identity()).resolves.toMatchObject({ uid: 'uid-2' })
+
+    releaseRefresh({ ok: true, token: refreshedToken() })
+    // The caller that started on the old account still gets its identity,
+    // and the rotated tokens are persisted for that account.
+    await expect(inFlight).resolves.toMatchObject({ uid: 'uid-1', accessToken: 'access-2' })
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      account: expect.objectContaining({ uid: 'uid-1' }),
+      auth: expect.objectContaining({ refreshToken: 'refresh-2' }),
+    }))
+    // Later callers stay on the switched-to account, with no second refresh.
+    await expect(session.identity()).resolves.toMatchObject({ uid: 'uid-2' })
+    expect(refresh).toHaveBeenCalledTimes(1)
   })
 
   it('retires a disk read that was in flight when the cache was invalidated', async () => {

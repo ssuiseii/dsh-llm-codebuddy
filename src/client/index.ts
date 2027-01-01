@@ -67,6 +67,7 @@ import type { CreditUnit } from '../settings.js'
 import { usedPercent } from '../quota.js'
 import type { CodeBuddySiteId } from '../constants.js'
 import type {
+  CodeBuddyAccountView as AccountView,
   CodeBuddyAuthStatus as AuthStatus,
   CodeBuddyModelEntry,
   CodeBuddyUsageResult as UsageResult,
@@ -118,7 +119,13 @@ const s = {
   row: { display: 'flex', alignItems: 'center', gap: '12px', padding: '8px 0', borderBottom: '1px solid var(--dsw-alias-border-l2)' },
   rowLabel: { color: 'var(--dsw-alias-label-secondary)', fontSize: '14px', minWidth: '160px' },
   rowValue: { color: 'var(--dsw-alias-label-primary)', fontSize: '14px', flex: 1, wordBreak: 'break-all' as const },
-  actions: { display: 'flex', gap: '8px', marginTop: '8px' },
+  actions: { display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' as const },
+  accountList: { display: 'flex', flexDirection: 'column' as const, gap: '4px' },
+  accountRow: { display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 0', borderBottom: '1px solid var(--dsw-alias-border-l2)' },
+  accountName: { color: 'var(--dsw-alias-label-primary)', fontSize: '14px' },
+  accountMeta: { color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' },
+  accountBadge: { color: 'var(--dsw-alias-brand-primary, #3370ff)', fontSize: '12px', fontWeight: 600 },
+  accountExpired: { color: 'var(--dsw-alias-state-error-primary, #e5484d)', fontSize: '12px', fontWeight: 600 },
   // Usage indicator: a thin bar above the Settings trigger in the wide column,
   // and a ring in the rail. Both share the danger fill once usage crosses the
   // configured threshold.
@@ -215,6 +222,58 @@ function AccountInfo({ status, t }: {
       onToggle: () => { setOpen((v) => !v) },
     }),
     open ? h(Fragment, null, ...details) : null,
+  )
+}
+
+/**
+ * The stored-account list: every signed-in account with the active one
+ * marked, a switch action on the others, and a remove action on each.
+ *
+ * Rendered whenever accounts are stored, including while the active one is
+ * expired and the page otherwise reads signed out — switching to a stored
+ * account that has not expired is the remedy that state exists to offer.
+ * Removing the active account signs out of it and lands on the next stored
+ * one; the host owns that fallback, this list only reports the click.
+ */
+function AccountList({ accounts, t, busyId, disabled, onSwitch, onRemove }: {
+  accounts: readonly AccountView[]
+  t: Translate
+  busyId: string | undefined
+  disabled: boolean
+  onSwitch: (id: string) => void
+  onRemove: (id: string) => void
+}): ReactElement {
+  return h('div', { style: s.accountList },
+    h(StatusRow, { label: t('accounts'), value: String(accounts.length) }),
+    accounts.map(account => {
+      const meta = [
+        t(account.site === 'intl' ? 'siteIntl' : 'siteCn'),
+        account.enterpriseName,
+        `uid ${account.uid}`,
+      ].filter(part => part !== undefined && part.length > 0).join(' · ')
+      const busy = disabled || busyId !== undefined
+      return h('div', { key: account.id, style: s.accountRow },
+        h('span', { style: { flex: 1, minWidth: 0 } },
+          h('span', { style: s.accountName }, account.nickname),
+          account.active ? h('span', { style: s.accountBadge }, ` ${t('activeAccount')}`) : null,
+          account.expired ? h('span', { style: s.accountExpired }, ` ${t('accountExpired')}`) : null,
+          h('br'),
+          h('span', { style: s.accountMeta }, meta),
+        ),
+        account.active ? null : h(Button, {
+          variant: 'outline',
+          size: 'sm',
+          disabled: busy,
+          onClick: () => { onSwitch(account.id) },
+        }, t('switchAccount')),
+        h(Button, {
+          variant: 'ghost',
+          size: 'sm',
+          disabled: busy,
+          onClick: () => { onRemove(account.id) },
+        }, t('removeAccount')),
+      )
+    }),
   )
 }
 
@@ -416,6 +475,8 @@ function CodeBuddySection({ rpc, t, prefs }: {
   const [error, setError] = useState<string | undefined>(undefined)
   const [loginState, setLoginState] = useState<string | undefined>(undefined)
   const [loginSite, setLoginSite] = useState<CodeBuddySiteId | undefined>(undefined)
+  /** Account id with a switch/remove round trip in flight, if any. */
+  const [busyAccount, setBusyAccount] = useState<string | undefined>(undefined)
   /** A `startLogin` round trip is in flight; guards against a double start. */
   const starting = useRef<boolean>(false)
 
@@ -591,13 +652,62 @@ function CodeBuddySection({ rpc, t, prefs }: {
       return
     }
     if (result.ok) {
-      setStatus({ loggedIn: false })
+      // Sign-out removes the active account only; another stored account
+      // may have become active, so re-read rather than assuming signed out.
+      await refresh()
       emitLoginChange()
     } else {
       setError(describeError(result))
       setPhase('error')
     }
-  }, [rpc])
+  }, [rpc, refresh])
+
+  /**
+   * Switch the active account, then re-read status so the page, the usage
+   * indicator, and the model list all follow the new account.
+   */
+  const switchAccount = useCallback(async (id: string) => {
+    if (busyAccount !== undefined) return
+    setBusyAccount(id)
+    setError(undefined)
+    try {
+      const result = await rpc.call('switchAccount', { id })
+      if (!result.ok) {
+        setError(describeError(result))
+        setPhase('error')
+        return
+      }
+      await refresh()
+      emitLoginChange()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+      setPhase('error')
+    } finally {
+      setBusyAccount(undefined)
+    }
+  }, [rpc, refresh, busyAccount])
+
+  /** Remove one stored account, then re-read status as after a switch. */
+  const removeAccount = useCallback(async (id: string) => {
+    if (busyAccount !== undefined) return
+    setBusyAccount(id)
+    setError(undefined)
+    try {
+      const result = await rpc.call('removeAccount', { id })
+      if (!result.ok) {
+        setError(describeError(result))
+        setPhase('error')
+        return
+      }
+      await refresh()
+      emitLoginChange()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+      setPhase('error')
+    } finally {
+      setBusyAccount(undefined)
+    }
+  }, [rpc, refresh, busyAccount])
 
   if (phase === 'loading') {
     return h('div', { style: s.section }, h('p', { style: s.muted }, t('loading')))
@@ -611,7 +721,39 @@ function CodeBuddySection({ rpc, t, prefs }: {
   // The usage preferences live in the Host settings document, so they are
   // configurable whether or not an account is signed in.
   const usagePrefs = h(UsagePrefRows, { t, prefs })
-  const modelPrefs = h(ModelPrefs, { rpc, t, prefs, signedIn })
+  const modelPrefs = h(ModelPrefs, { rpc, t, prefs, signedIn, accountId: status?.activeId })
+  const accounts = status?.accounts ?? []
+  const accountList = accounts.length > 0
+    ? h(AccountList, {
+        accounts,
+        t,
+        busyId: busyAccount,
+        disabled: loginState !== undefined,
+        onSwitch: (id: string) => { void switchAccount(id) },
+        onRemove: (id: string) => { void removeAccount(id) },
+      })
+    : null
+  // Sign-in buttons double as add-account while signed in: the host login
+  // adds the account and makes it active without signing the current one
+  // out. Separate accounts per host: the site must be chosen, not inferred.
+  const signInActions = (adding: boolean) => h('div', { style: s.actions },
+    SIGN_IN_SITES.map(site => h(Button, {
+      key: site,
+      variant: adding ? 'outline' : 'primary',
+      size: 'md',
+      disabled: loginState !== undefined,
+      onClick: () => { void startLogin(site) },
+    }, loginSite === site
+      ? t('signingIn')
+      : adding
+        ? t(site === 'intl' ? 'addAccountIntl' : 'addAccountCn')
+        : t(site === 'intl' ? 'signInIntl' : 'signInCn'))),
+    loginState !== undefined ? h(Button, {
+      variant: 'outline',
+      size: 'md',
+      onClick: () => { void cancelLogin() },
+    }, t('cancel')) : null,
+  )
 
   return h('div', { style: s.section },
     h('h2', { style: s.title }, 'CodeBuddy'),
@@ -619,16 +761,21 @@ function CodeBuddySection({ rpc, t, prefs }: {
     signedIn
       ? h('div', { style: s.status },
           h(AccountInfo, {
-            // Keyed by the account so replacing it (a new sign-in) starts
-            // collapsed rather than inheriting the previous account's state.
-            key: account.uid ?? '',
+            // Keyed by the account so replacing it (a new sign-in or a
+            // switch) starts collapsed rather than inheriting the previous
+            // account's state.
+            key: account.activeId ?? account.uid ?? '',
             status: account,
             t,
           }),
+          accountList,
+          loginState !== undefined ? h('p', { style: s.muted }, t('waiting')) : null,
+          signInActions(true),
           h('div', { style: s.actions },
             h(Button, {
               variant: 'outline',
               size: 'md',
+              disabled: loginState !== undefined,
               onClick: () => { void logout() },
             }, t('signOut')),
           ),
@@ -644,23 +791,10 @@ function CodeBuddySection({ rpc, t, prefs }: {
               : status?.expired === true ? t('expired')
                 : t('notSignedIn'),
           ),
-          // Separate accounts per host: the site must be chosen, not inferred.
-          h('div', { style: s.actions },
-            SIGN_IN_SITES.map(site => h(Button, {
-              key: site,
-              variant: 'primary',
-              size: 'md',
-              disabled: loginState !== undefined,
-              onClick: () => { void startLogin(site) },
-            }, loginSite === site
-              ? t('signingIn')
-              : t(site === 'intl' ? 'signInIntl' : 'signInCn'))),
-            loginState !== undefined ? h(Button, {
-              variant: 'outline',
-              size: 'md',
-              onClick: () => { void cancelLogin() },
-            }, t('cancel')) : null,
-          ),
+          // Stored accounts stay listed while the active one is expired,
+          // so switching to one that has not expired needs no sign-in.
+          accountList,
+          signInActions(accounts.length > 0),
           usagePrefs,
           modelPrefs,
         ),
@@ -932,11 +1066,13 @@ const GRIP_ART = h('svg', { width: 8, height: 14, viewBox: '0 0 8 14', fill: 'cu
  * buttons are the keyboard path. Hidden rows stay listed, dimmed, keeping their
  * place in the order.
  */
-function ModelPrefs({ rpc, t, prefs, signedIn }: {
+function ModelPrefs({ rpc, t, prefs, signedIn, accountId }: {
   rpc: CodeBuddyRpc
   t: Translate
   prefs: CodeBuddyPrefs
   signedIn: boolean
+  /** Active account id; the catalog is per-account, so a switch reloads it. */
+  accountId?: string | undefined
 }): ReactElement {
   const { modelOrder, hiddenModels, hideAllModels, shownModels } = useCodeBuddyPrefs(prefs)
   const [models, setModels] = useState<readonly CodeBuddyModelEntry[] | undefined>(undefined)
@@ -982,7 +1118,7 @@ function ModelPrefs({ rpc, t, prefs, signedIn }: {
       if (!stopped) setLoadError(reason instanceof Error ? reason.message : String(reason))
     })
     return () => { stopped = true }
-  }, [rpc, signedIn, reloadSeq])
+  }, [rpc, signedIn, accountId, reloadSeq])
 
   // Catalog order overridden by the stored one; a carry previews and the drop commits.
   const arranged = useMemo(() => {
@@ -1247,6 +1383,15 @@ const DICTS = {
     'signingIn': '登录中…',
     'cancel': '取消',
     'signOut': '退出登录',
+    'accounts': '账号',
+    'activeAccount': '当前账号',
+    'switchAccount': '切换',
+    'removeAccount': '移除',
+    'addAccountCn': '添加账号（中国站）',
+    'addAccountIntl': '添加账号（国际站）',
+    'accountExpired': '已过期',
+    'siteCn': '中国站',
+    'siteIntl': '国际站',
     'timeout': '登录超时，请重试。',
     'nickname': '昵称',
     'uid': 'UID',
@@ -1308,6 +1453,15 @@ const DICTS = {
     'signingIn': 'Signing in…',
     'cancel': 'Cancel',
     'signOut': 'Sign out',
+    'accounts': 'Accounts',
+    'activeAccount': 'Active',
+    'switchAccount': 'Switch',
+    'removeAccount': 'Remove',
+    'addAccountCn': 'Add account (China)',
+    'addAccountIntl': 'Add account (Intl)',
+    'accountExpired': 'Expired',
+    'siteCn': 'China',
+    'siteIntl': 'Intl',
     'timeout': 'Sign-in timed out. Please try again.',
     'nickname': 'Nickname',
     'uid': 'UID',

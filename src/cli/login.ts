@@ -12,7 +12,7 @@
  *   dsh-codebuddy-login                 sign in to the default site (cn)
  *   dsh-codebuddy-login --site intl     sign in to the international site
  *   dsh-codebuddy-login --status        show who is signed in
- *   dsh-codebuddy-login --logout        remove the stored credential
+ *   dsh-codebuddy-login --logout        remove the active account
  *   dsh-codebuddy-login --no-open       print the URL without opening a browser
  *
  * @module dsh-llm-codebuddy/cli/login
@@ -21,7 +21,7 @@
 import { login } from '../login.js'
 import { hasDisclosedCapacity } from '../types.js'
 import { CodeBuddySession } from '../session.js'
-import { clearStorage, getStoragePath, loadStorage } from '../storage.js'
+import { clearStorage, getStoragePath, listAccounts, loadStorage } from '../storage.js'
 import { CODEBUDDY_SITES, DEFAULT_SITE_ID, endpointOf, isSiteId } from '../constants.js'
 import type { CodeBuddySiteId } from '../constants.js'
 
@@ -75,6 +75,14 @@ async function status(): Promise<number> {
   console.log(`Signed in as ${stored.account.nickname} (uid ${stored.account.uid})`)
   console.log(`Site: ${siteHost(stored.site)} (${stored.site})`)
   console.log(`Credential: ${getStoragePath()}`)
+  const accounts = await listAccounts()
+  if (accounts.length > 1) {
+    console.log(`Stored accounts (${accounts.length}):`)
+    for (const entry of accounts) {
+      const marker = entry.active ? ' (active)' : ''
+      console.log(`  ${entry.storage.account.nickname} (uid ${entry.storage.account.uid}, ${entry.storage.site})${marker}`)
+    }
+  }
   console.log(`Access token expires:  ${new Date(stored.auth.expiresAt).toLocaleString()}`)
   console.log(`Refresh token expires: ${new Date(stored.auth.refreshExpiresAt).toLocaleString()}`)
   const session = new CodeBuddySession()
@@ -115,7 +123,7 @@ function helpText(): string {
     '  --site <id>  site to sign in to:',
     ...rows,
     '  --status     show the signed-in account, its site, and the model list',
-    '  --logout     remove the stored credential',
+    '  --logout     remove the active account (other stored accounts stay)',
     '  --no-open    print the sign-in URL without opening a browser',
   ].join('\n')
 }
@@ -130,8 +138,16 @@ async function main(): Promise<number> {
   }
   if (args.has('--status')) return status()
   if (args.has('--logout')) {
+    const before = await loadStorage()
     await clearStorage()
-    console.log('Signed out; the stored CodeBuddy credential was removed.')
+    const after = await loadStorage()
+    if (before === undefined) {
+      console.log('Not signed in; nothing to remove.')
+    } else if (after === undefined) {
+      console.log(`Signed out ${before.account.nickname}; no stored account remains.`)
+    } else {
+      console.log(`Signed out ${before.account.nickname}; ${after.account.nickname} is now the active account.`)
+    }
     return 0
   }
 
