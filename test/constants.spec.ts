@@ -56,9 +56,9 @@ describe('site identity', () => {
 
 describe('buildCodeBuddyUserAgent', () => {
   it('builds the exact upstream CLI user-agent', () => {
-    expect(CODEBUDDY_CLI_VERSION).toBe('2.191.5')
-    expect(buildCodeBuddyUserAgent()).toBe('CLI/2.191.5 CodeBuddy/2.191.5')
-    expect(CODEBUDDY_CLI_USER_AGENT).toBe('CLI/2.191.5 CodeBuddy/2.191.5')
+    expect(CODEBUDDY_CLI_VERSION).toBe('2.193.0')
+    expect(buildCodeBuddyUserAgent()).toBe('CLI/2.193.0 CodeBuddy/2.193.0')
+    expect(CODEBUDDY_CLI_USER_AGENT).toBe('CLI/2.193.0 CodeBuddy/2.193.0')
   })
 
   it('keeps the IDE agent on the meter plane', () => {
@@ -67,14 +67,14 @@ describe('buildCodeBuddyUserAgent', () => {
 
   it('merges an existing user-agent between the segments and extension', () => {
     expect(buildCodeBuddyUserAgent('Example/1.0', 'Extension/2.0')).toBe(
-      'CLI/2.191.5 CodeBuddy/2.191.5 Example/1.0 Extension/2.0',
+      'CLI/2.193.0 CodeBuddy/2.193.0 Example/1.0 Extension/2.0',
     )
   })
 
   it('does not duplicate an existing segment prefix or extension suffix', () => {
     expect(buildCodeBuddyUserAgent(
-      'CLI/2.191.5 CodeBuddy/2.191.5 Example/1.0 Extension/2.0',
+      'CLI/2.193.0 CodeBuddy/2.193.0 Example/1.0 Extension/2.0',
       'Extension/2.0',
-    )).toBe('CLI/2.191.5 CodeBuddy/2.191.5 Example/1.0 Extension/2.0')
+    )).toBe('CLI/2.193.0 CodeBuddy/2.193.0 Example/1.0 Extension/2.0')
   })
 })

@@ -327,7 +327,7 @@ describe('stream — request construction', () => {
       'X-User-Id': 'uid',
       'content-type': 'application/json',
       'accept': 'text/event-stream',
-      'user-agent': 'CLI/2.191.5 CodeBuddy/2.191.5',
+      'user-agent': 'CLI/2.193.0 CodeBuddy/2.193.0',
       'X-Model-ID': 'm',
     })
   })

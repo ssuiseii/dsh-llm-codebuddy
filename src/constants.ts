@@ -70,7 +70,7 @@ export const CODEBUDDY_IDE_USER_AGENT = `CodeBuddyIDE/${CODEBUDDY_IDE_VERSION}`
  * The upstream CLI release whose chat and catalog user-agent this client
  * mirrors. Update this one value when that release moves.
  */
-export const CODEBUDDY_CLI_VERSION = '2.191.5'
+export const CODEBUDDY_CLI_VERSION = '2.193.0'
 
 /**
  * Build the upstream CLI user-agent around an existing value.

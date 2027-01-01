@@ -283,7 +283,7 @@ describe('getConfig', () => {
     expect(url).toBe('https://copilot.tencent.com/v3/config')
     expect(init.method).toBe('GET')
     expect(init.headers).toMatchObject({
-      'User-Agent': 'CLI/2.191.5 CodeBuddy/2.191.5',
+      'User-Agent': 'CLI/2.193.0 CodeBuddy/2.193.0',
       'Authorization': 'Bearer tok',
       'X-Domain': 'dom',
       'X-User-Id': 'uid',
@@ -297,7 +297,7 @@ describe('getConfig', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('https://www.codebuddy.ai/v3/config')
     expect(init.headers).toMatchObject({
-      'User-Agent': 'CLI/2.191.5 CodeBuddy/2.191.5',
+      'User-Agent': 'CLI/2.193.0 CodeBuddy/2.193.0',
       'X-Enterprise-Id': 'ent-1',
       'X-Department-Info': 'R&D',
     })
