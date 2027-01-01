@@ -268,7 +268,7 @@ describe('fetchPersonalUsage', () => {
       'X-Enterprise-Id': 'ent-1',
       'X-Tenant-Id': 'ent-1',
       'X-Department-Info': 'R&D/Platform',
-      'User-Agent': 'CodeBuddyIDE/5.1.1 CodeBuddy/5.1.1',
+      'User-Agent': 'CodeBuddyIDE/4.12.0',
     })
   })
 
