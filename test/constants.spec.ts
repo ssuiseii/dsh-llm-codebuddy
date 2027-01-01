@@ -62,7 +62,7 @@ describe('buildCodeBuddyUserAgent', () => {
   })
 
   it('keeps the IDE agent on the meter plane', () => {
-    expect(CODEBUDDY_IDE_USER_AGENT).toBe('CodeBuddyIDE/4.12.0')
+    expect(CODEBUDDY_IDE_USER_AGENT).toBe('CodeBuddyIDE/5.1.1 CodeBuddy/5.1.1')
   })
 
   it('merges an existing user-agent between the segments and extension', () => {

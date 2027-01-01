@@ -61,10 +61,11 @@ export function endpointOf(site: CodeBuddySiteId): string {
 }
 
 /** Version this client reports on the meter plane. */
-export const CODEBUDDY_IDE_VERSION = '4.12.0'
+export const CODEBUDDY_IDE_VERSION = '5.1.1'
 
 /** The user-agent this client reports on the meter plane. */
-export const CODEBUDDY_IDE_USER_AGENT = `CodeBuddyIDE/${CODEBUDDY_IDE_VERSION}`
+export const CODEBUDDY_IDE_USER_AGENT =
+  `CodeBuddyIDE/${CODEBUDDY_IDE_VERSION} CodeBuddy/${CODEBUDDY_IDE_VERSION}`
 
 /**
  * The upstream CLI release whose chat and catalog user-agent this client
