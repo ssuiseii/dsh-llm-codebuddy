@@ -37,8 +37,8 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
 import {
+  CODEBUDDY_CLI_USER_AGENT,
   CODEBUDDY_DISPLAY_NAME,
-  CODEBUDDY_IDE_USER_AGENT,
   CODEBUDDY_PROVIDER,
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
@@ -354,11 +354,19 @@ function catalogTemperature(model: CodeBuddyModel | undefined): number | undefin
 }
 
 /**
+ * Sampling temperature for a catalog model that discloses none. The
+ * upstream client sends this built-in default for its catalog models and
+ * omits the field only for custom models it has no catalog entry for.
+ */
+const DEFAULT_TEMPERATURE = 1
+
+/**
  * Apply the user's sampling overrides to one request.
  *
  * Temperature precedence: a caller that named one wins, then the setting,
- * then the catalog's — the serializer already prefers the caller's value
- * over the fallback this returns. The output cap has no such explicit
+ * then the catalog's, then the built-in default — the serializer already
+ * prefers the caller's value over the fallback this returns. The output
+ * cap has no such explicit
  * caller signal to preserve (the harness materializes the model default
  * into every request), so a set cap replaces it, clamped to the model's
  * own cap so the service never refuses the request for exceeding it.
@@ -439,6 +447,25 @@ function reasoningInfo(model: CodeBuddyModel): LlmModelReasoningInfo | undefined
   // Always set: the level is what the model would use regardless, and the
   // harness materializes it into every request that omits a choice.
   return { efforts, defaultEffort: ReasoningEffortId(resolved) }
+}
+
+/**
+ * Whether the catalog entry puts the model on the thinking path.
+ *
+ * Catalog disclosure is the only signal available here: a reasoning flag, a
+ * selectable level list, or a named active or default level. No session
+ * thinking toggle reaches the adapter, so a reasoning model whose thinking
+ * was turned off elsewhere cannot be told apart from one left on, and an
+ * unlisted model reads as thinking-off however the service treats it.
+ */
+function thinkingEnabled(model: CodeBuddyModel | undefined): boolean {
+  if (model === undefined) return false
+  const reasoning = model.reasoning
+  return model.supportsReasoning === true
+    || model.onlyReasoning === true
+    || (reasoning?.supportedEfforts?.length ?? 0) > 0
+    || (reasoning?.effort?.trim().length ?? 0) > 0
+    || (reasoning?.defaultEffort?.trim().length ?? 0) > 0
 }
 
 /**
@@ -591,8 +618,12 @@ export class CodeBuddyAdapter extends LlmAdapter {
       sampled.options,
       supportsImages,
       this.config.resolveAttachments?.(),
-      entry?.reasoning?.summary,
-      sampled.temperature ?? catalogTemperature(entry),
+      // A model with no catalog entry is the custom case, where the
+      // temperature field stays absent and the server default applies.
+      sampled.temperature ?? catalogTemperature(entry)
+        ?? (entry === undefined ? undefined : DEFAULT_TEMPERATURE),
+      undefined,
+      thinkingEnabled(entry),
     )
     // Serialized before the try so the transport label below covers only the
     // transport boundary.
@@ -610,7 +641,7 @@ export class CodeBuddyAdapter extends LlmAdapter {
           ...headers,
           'content-type': 'application/json',
           'accept': 'text/event-stream',
-          'user-agent': CODEBUDDY_IDE_USER_AGENT,
+          'user-agent': CODEBUDDY_CLI_USER_AGENT,
           'X-Model-ID': options.model,
           'X-Conversation-ID': requestConversationId,
           'X-Conversation-Request-ID': requestTurnId,
@@ -674,7 +705,7 @@ export class CodeBuddyAdapter extends LlmAdapter {
     // A dropped connection surfaces from the body reader as a bare fetch fault,
     // which carries no harness code and would end the turn instead of retrying.
     try {
-      yield* translate(parseSse(response.body), options.tools)
+      yield* translate(parseSse(response.body), options.tools, options.model)
     } catch (error: unknown) {
       if (options.signal?.aborted) {
         throw new LlmError('CodeBuddy request aborted by caller', 'ABORTED', { cause: error })

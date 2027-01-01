@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CODEBUDDY_CLI_USER_AGENT,
+  CODEBUDDY_CLI_VERSION,
   CODEBUDDY_IDE_USER_AGENT,
   CODEBUDDY_SITES,
   DEFAULT_SITE_ID,
-  WORKBUDDY_USER_AGENT,
-  catalogUserAgentOf,
+  buildCodeBuddyUserAgent,
   endpointOf,
   isSiteId,
   resolveSite,
@@ -53,22 +54,27 @@ describe('site identity', () => {
   })
 })
 
-describe('catalogUserAgentOf', () => {
-  it('keeps the IDE agent on the China site', () => {
-    expect(catalogUserAgentOf('cn')).toBe(CODEBUDDY_IDE_USER_AGENT)
+describe('buildCodeBuddyUserAgent', () => {
+  it('builds the exact upstream CLI user-agent', () => {
+    expect(CODEBUDDY_CLI_VERSION).toBe('2.191.5')
+    expect(buildCodeBuddyUserAgent()).toBe('CLI/2.191.5 CodeBuddy/2.191.5')
+    expect(CODEBUDDY_CLI_USER_AGENT).toBe('CLI/2.191.5 CodeBuddy/2.191.5')
+  })
+
+  it('keeps the IDE agent on the meter plane', () => {
     expect(CODEBUDDY_IDE_USER_AGENT).toBe('CodeBuddyIDE/4.12.0')
   })
 
-  it('uses the WorkBuddy CLI agent on the international site', () => {
-    // `/v3/config` keys its listing per product name: only the CLI agent
-    // receives the full international list.
-    expect(catalogUserAgentOf('intl')).toBe(WORKBUDDY_USER_AGENT)
-    expect(WORKBUDDY_USER_AGENT).toBe('WorkBuddy/5.7.2 CLI/2.156.0')
+  it('merges an existing user-agent between the segments and extension', () => {
+    expect(buildCodeBuddyUserAgent('Example/1.0', 'Extension/2.0')).toBe(
+      'CLI/2.191.5 CodeBuddy/2.191.5 Example/1.0 Extension/2.0',
+    )
   })
 
-  it('returns a user-agent that carries a version token', () => {
-    for (const site of ['cn', 'intl'] as const) {
-      expect(catalogUserAgentOf(site)).toMatch(/\d+\.\d+/)
-    }
+  it('does not duplicate an existing segment prefix or extension suffix', () => {
+    expect(buildCodeBuddyUserAgent(
+      'CLI/2.191.5 CodeBuddy/2.191.5 Example/1.0 Extension/2.0',
+      'Extension/2.0',
+    )).toBe('CLI/2.191.5 CodeBuddy/2.191.5 Example/1.0 Extension/2.0')
   })
 })

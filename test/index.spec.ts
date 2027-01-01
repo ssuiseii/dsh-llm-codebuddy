@@ -56,6 +56,7 @@ describe('resolveConnectionOptions', () => {
       defaultMaxTokens: DEFAULT_MAX_TOKENS,
       streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
     })
+    expect(DEFAULT_MAX_TOKENS).toBe(32_000)
     expect(options).not.toHaveProperty('baseURL')
   })
 

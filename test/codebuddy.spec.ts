@@ -271,7 +271,7 @@ describe('refreshAccessToken', () => {
 })
 
 describe('getConfig', () => {
-  it('reads the catalog with the site-specific agent', async () => {
+  it('reads the catalog with the upstream CLI agent', async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({
       code: 0,
       data: { models: [{ id: 'm', name: 'M' }] },
@@ -283,21 +283,21 @@ describe('getConfig', () => {
     expect(url).toBe('https://copilot.tencent.com/v3/config')
     expect(init.method).toBe('GET')
     expect(init.headers).toMatchObject({
-      'User-Agent': 'CodeBuddyIDE/4.12.0',
+      'User-Agent': 'CLI/2.191.5 CodeBuddy/2.191.5',
       'Authorization': 'Bearer tok',
       'X-Domain': 'dom',
       'X-User-Id': 'uid',
     })
   })
 
-  it('sends the international catalog agent and the tenant headers', async () => {
+  it('sends the same CLI catalog agent internationally and the tenant headers', async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ code: 0, data: { models: [] } }), { status: 200 }))
     await getConfig({ ...identity, site: 'intl', enterpriseId: 'ent-1', departmentFullName: 'R&D' })
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('https://www.codebuddy.ai/v3/config')
     expect(init.headers).toMatchObject({
-      'User-Agent': 'WorkBuddy/5.7.2 CLI/2.156.0',
+      'User-Agent': 'CLI/2.191.5 CodeBuddy/2.191.5',
       'X-Enterprise-Id': 'ent-1',
       'X-Department-Info': 'R&D',
     })
